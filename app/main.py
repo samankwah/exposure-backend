@@ -28,6 +28,33 @@ app.add_middleware(
 
 PNG_1PX = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p94AAAAASUVORK5CYII=")
 
+API_ROUTES = [
+    "/healthz",
+    "/api/dashboard/summary",
+    "/api/no2/annual",
+    "/api/no2/monthly",
+    "/api/no2/hotspots",
+    "/api/reference",
+]
+
+
+@app.get("/")
+def get_root() -> dict[str, object]:
+    return {
+        "name": app.title,
+        "status": "ok",
+        "version": app.version,
+        "health": "/healthz",
+        "docs": "/docs",
+        "api": API_ROUTES,
+    }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+@app.get("/favicon.png", include_in_schema=False)
+def get_favicon() -> Response:
+    return Response(PNG_1PX, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
 
 @app.get("/healthz")
 def healthz() -> dict[str, str]:
