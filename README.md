@@ -20,6 +20,33 @@ uvicorn app.main:app --reload
 
 The API runs on `http://localhost:8000`. The frontend can run independently from `../frontend`.
 
+## JSON Dataset Cache
+
+Runtime dataset endpoints read local JSON files from `app/dataset_cache`; API requests do not fetch GitHub or any other network source. Refresh the cache explicitly when the upstream `web_data` files change:
+
+```bash
+python scripts/refresh_dataset.py
+```
+
+By default this copies from `../exposure-frontend/src/data/web_data`. To refresh from a raw GitHub directory, pass a base URL that contains the JSON files:
+
+```bash
+python scripts/refresh_dataset.py --source-base-url https://raw.githubusercontent.com/<org>/<repo>/<ref>/web_data
+```
+
+Key endpoints include `/api/dataset/country-pwe`, `/api/dataset/cities-pwe`, `/api/dataset/health-impact`, `/api/dataset/summary`, and `/api/dataset/adapted`.
+
+To rebuild city PWE from raw HAQ TROPOMI monthly NetCDF4 files and the GPW 2020 population raster, provide a city polygon GeoJSON at build time:
+
+```bash
+python scripts/build_raw_dataset.py \
+  --no2-dir /path/to/haq-monthly-nc4 \
+  --population-tif /path/to/gpw-v4-population-count_2020.tif \
+  --city-polygons /path/to/city-polygons.geojson
+```
+
+The raw ETL writes JSON into `app/dataset_cache` by default. Runtime API requests continue to read only those cached JSON files.
+
 ## Verification
 
 ```bash

@@ -14,6 +14,17 @@ from .analytics import (
     hotspots,
     monthly_metrics,
 )
+from .dataset import (
+    DATASET_FILES,
+    adapted_dataset,
+    city_rows,
+    country_rows,
+    health_impact,
+    health_risk_tier_rows,
+    raw_dataset,
+    season_to_web_data,
+    summary as dataset_summary,
+)
 from .schemas import ReportRequest, ReportResponse, SummaryResponse
 
 app = FastAPI(title="West Africa NO2 Exposure API", version="0.1.0")
@@ -30,10 +41,18 @@ PNG_1PX = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP
 
 API_ROUTES = [
     "/healthz",
+    "/api/dataset/country-pwe",
+    "/api/dataset/cities-pwe",
+    "/api/dataset/health-impact",
+    "/api/dataset/summary",
+    "/api/dataset/seasonal-trend",
+    "/api/dataset/adapted",
     "/api/dashboard/summary",
     "/api/no2/annual",
     "/api/no2/monthly",
     "/api/no2/hotspots",
+    "/api/cities/npwei",
+    "/api/health/summary",
     "/api/reference",
 ]
 
@@ -61,10 +80,40 @@ def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/api/dataset/country-pwe")
+def get_dataset_country_pwe() -> dict:
+    return raw_dataset("country-pwe")
+
+
+@app.get("/api/dataset/cities-pwe")
+def get_dataset_cities_pwe() -> dict:
+    return raw_dataset("cities-pwe")
+
+
+@app.get("/api/dataset/health-impact")
+def get_dataset_health_impact() -> dict:
+    return raw_dataset("health-impact")
+
+
+@app.get("/api/dataset/summary")
+def get_dataset_summary() -> dict:
+    return raw_dataset("summary")
+
+
+@app.get("/api/dataset/seasonal-trend")
+def get_dataset_seasonal_trend() -> dict:
+    return raw_dataset("seasonal-trend")
+
+
+@app.get("/api/dataset/adapted")
+def get_dataset_adapted() -> dict:
+    return adapted_dataset()
+
+
 @app.get("/api/dashboard/summary", response_model=SummaryResponse)
 def get_dashboard_summary(
     country_id: str = Query("all", alias="countryId"),
-    year: int = 2025,
+    year: int = 2024,
     month: int | None = None,
     season: str = "all",
 ) -> dict:
@@ -79,7 +128,7 @@ def get_no2_annual(country_id: str = Query("all", alias="countryId"), year: int 
 @app.get("/api/no2/monthly")
 def get_no2_monthly(
     country_id: str = Query("all", alias="countryId"),
-    year: int = 2025,
+    year: int = 2024,
     month: int | None = None,
     season: str = "all",
 ) -> list[dict]:
@@ -92,7 +141,7 @@ def get_no2_hotspots(country_id: str = Query("all", alias="countryId")) -> list[
 
 
 @app.get("/api/no2/country/{country_id}")
-def get_country_no2(country_id: str, year: int = 2025) -> dict:
+def get_country_no2(country_id: str, year: int = 2024) -> dict:
     country = next(country for country in COUNTRIES if country.id == country_id)
     return {
         "country": country.__dict__,
@@ -103,7 +152,7 @@ def get_country_no2(country_id: str, year: int = 2025) -> dict:
 
 
 @app.get("/api/fire/monthly")
-def get_fire_monthly(country_id: str = Query("all", alias="countryId"), year: int = 2025) -> list[dict]:
+def get_fire_monthly(country_id: str = Query("all", alias="countryId"), year: int = 2024) -> list[dict]:
     return [
         {"countryId": row["countryId"], "year": row["year"], "month": row["month"], "fireCount": row["fireCount"]}
         for row in monthly_metrics(country_id, year)
@@ -116,7 +165,7 @@ def get_fire_hotspots(country_id: str = Query("all", alias="countryId")) -> list
 
 
 @app.get("/api/exposure/population")
-def get_population_exposure(country_id: str = Query("all", alias="countryId"), year: int = 2025) -> list[dict]:
+def get_population_exposure(country_id: str = Query("all", alias="countryId"), year: int = 2024) -> list[dict]:
     return [
         {"countryId": row["countryId"], "year": row["year"], "month": row["month"], "populationExposure": row["populationExposure"]}
         for row in monthly_metrics(country_id, year)
@@ -124,7 +173,7 @@ def get_population_exposure(country_id: str = Query("all", alias="countryId"), y
 
 
 @app.get("/api/exposure/country/{country_id}")
-def get_country_exposure(country_id: str, year: int = 2025) -> dict:
+def get_country_exposure(country_id: str, year: int = 2024) -> dict:
     monthly = monthly_metrics(country_id, year)
     return {
         "countryId": country_id,
@@ -134,9 +183,41 @@ def get_country_exposure(country_id: str, year: int = 2025) -> dict:
     }
 
 
+@app.get("/api/cities/npwei")
+def get_cities_npwei(season: str = "all", country_id: str = Query("all", alias="countryId")) -> list[dict]:
+    selected_season = season_to_web_data(season)  # type: ignore[arg-type]
+    rows = city_rows(selected_season)
+    return [row for row in rows if country_id == "all" or row["countryId"] == country_id]
+
+
+@app.get("/api/health/summary")
+def get_health_summary(season: str = "all") -> dict:
+    selected_season = season_to_web_data(season)  # type: ignore[arg-type]
+    return health_impact()[selected_season]
+
+
+@app.get("/api/health/risk-tiers")
+def get_health_risk_tiers(season: str = "all") -> list[dict]:
+    selected_season = season_to_web_data(season)  # type: ignore[arg-type]
+    return health_risk_tier_rows(selected_season)
+
+
+@app.get("/api/no2/countries")
+def get_no2_countries(season: str = "all") -> list[dict]:
+    selected_season = season_to_web_data(season)  # type: ignore[arg-type]
+    return country_rows(selected_season)
+
+
 @app.get("/api/reference")
 def get_reference() -> dict:
-    return {"countries": [country.__dict__ for country in COUNTRIES], "cities": [city.__dict__ for city in CITIES]}
+    return {
+        "countries": [country.__dict__ for country in COUNTRIES],
+        "cities": [city.__dict__ for city in CITIES],
+        "dataset": {
+            "files": list(DATASET_FILES.values()),
+            "summary": dataset_summary(),
+        },
+    }
 
 
 @app.get("/tiles/no2/{z}/{x}/{y}")

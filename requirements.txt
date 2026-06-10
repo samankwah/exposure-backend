@@ -4,3 +4,9 @@ pydantic==2.10.4
 celery==5.4.0
 redis==5.2.1
 psycopg[binary]==3.2.3
+numpy==2.2.0
+xarray==2024.11.0
+h5netcdf==1.4.1
+rasterio==1.4.3
+shapely==2.0.6
+pyproj==3.7.0

@@ -12,7 +12,7 @@ class SummaryResponse(BaseModel):
 
 class ReportRequest(BaseModel):
     countryId: str = "all"
-    year: int = 2025
+    year: int = 2024
     season: str = "all"
 
 
