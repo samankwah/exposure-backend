@@ -127,10 +127,10 @@ def get_dataset_adapted() -> dict:
     return adapted_dataset()
 
 
-@app.get("/api/map/no2/metadata", response_model=MapTileMetadataResponse)
+@app.get("/api/map/no2/metadata", response_model=MapTileMetadataResponse, response_model_exclude_none=True)
 def get_map_no2_metadata() -> dict | Response:
     try:
-        return MapTileMetadataResponse.model_validate(map_tile_metadata())
+        return MapTileMetadataResponse.model_validate(map_tile_metadata()).model_dump(exclude_none=True)
     except FileNotFoundError:
         return Response(status_code=204)
 
@@ -149,10 +149,10 @@ def get_map_no2_tile(season: str, year: int, z: int, x: int, y: int) -> Response
     )
 
 
-@app.get("/api/map/no2/grid/metadata", response_model=MapGridMetadataResponse)
+@app.get("/api/map/no2/grid/metadata", response_model=MapGridMetadataResponse, response_model_exclude_none=True)
 def get_map_no2_grid_metadata() -> dict | Response:
     try:
-        return MapGridMetadataResponse.model_validate(no2_grid_metadata())
+        return MapGridMetadataResponse.model_validate(no2_grid_metadata()).model_dump(exclude_none=True)
     except FileNotFoundError:
         return Response(status_code=204)
 

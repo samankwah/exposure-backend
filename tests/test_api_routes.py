@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import tempfile
@@ -7,6 +8,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import serialize_response
 
 from app.main import (
     FRONTEND_DEV_ORIGIN_REGEX,
@@ -101,6 +103,19 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(body["units"]["log10PixelExposure"], "log10(molec cm-2 people)")
         self.assertEqual(body["bounds"], [-1.0, 4.0, 1.0, 6.0])
 
+    def test_map_metadata_route_omits_null_optional_season_year_definition(self):
+        with patched_map_tile_cache() as root:
+            metadata = sample_map_metadata()
+            metadata["seasonYearDefinition"] = None
+            metadata_path = root / "metadata.json"
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            clear_map_tile_cache()
+
+            body = get_map_no2_metadata()
+            serialized = serialize_route_response("/api/map/no2/metadata", body)
+
+        self.assertNotIn("seasonYearDefinition", serialized)
+
     def test_map_metadata_endpoint_returns_no_content_without_tile_cache(self):
         with patched_map_tile_cache():
             response = get_map_no2_metadata()
@@ -149,6 +164,21 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(body["valueField"], "log10_pixel_exposure")
         self.assertEqual(body["units"]["pixelExposure"], "molec cm-2 people")
 
+    def test_map_grid_metadata_route_omits_null_optional_season_year_definition(self):
+        with patched_no2_grid_cache() as root:
+            metadata = sample_grid_metadata()
+            metadata["seasonYearDefinition"] = None
+            metadata["rangesBySeasonYear"] = None
+            metadata_path = root / "metadata.json"
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            clear_no2_grid_cache()
+
+            body = get_map_no2_grid_metadata()
+            serialized = serialize_route_response("/api/map/no2/grid/metadata", body)
+
+        self.assertNotIn("seasonYearDefinition", serialized)
+        self.assertNotIn("rangesBySeasonYear", serialized)
+
     def test_map_grid_metadata_endpoint_returns_no_content_without_cache(self):
         with patched_no2_grid_cache():
             response = get_map_no2_grid_metadata()
@@ -182,6 +212,23 @@ class ApiRouteTests(unittest.TestCase):
             set(response),
             {"meanNo2", "deltaNo2", "populationExposure", "fireCount", "hotspotThreshold", "topQuartileHotspots"},
         )
+
+
+def serialize_route_response(path: str, body: dict) -> dict:
+    route = next(route for route in app.routes if getattr(route, "path", None) == path and "GET" in getattr(route, "methods", set()))
+    return asyncio.run(
+        serialize_response(
+            field=route.response_field,
+            response_content=body,
+            include=route.response_model_include,
+            exclude=route.response_model_exclude,
+            by_alias=route.response_model_by_alias,
+            exclude_unset=route.response_model_exclude_unset,
+            exclude_defaults=route.response_model_exclude_defaults,
+            exclude_none=route.response_model_exclude_none,
+            is_coroutine=True,
+        )
+    )
 
 
 def sample_map_metadata() -> dict:
