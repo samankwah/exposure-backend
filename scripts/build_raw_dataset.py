@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -27,10 +28,16 @@ NUMBER_OBS_VARIABLE = "Number_obs"
 NO2_UNITS = "molec cm-2"
 POPULATION_SOURCE = "GPW v4 population count 2020"
 DEFAULT_OUT_DIR = BACKEND_ROOT / "app" / "dataset_cache"
-DEFAULT_COUNTRY_CACHE = DEFAULT_OUT_DIR / "country_pwe.json"
 SEASONS = ("Annual", "DJF", "JJA")
+URBAN_THRESHOLD_PEOPLE_PER_KM2 = 50.0
+DEFAULT_TILE_MIN_ZOOM = 4
+DEFAULT_TILE_MAX_ZOOM = 8
+MAP_TILE_LAYER_NAME = "no2_pixels"
+MAP_TILE_VALUE_FIELD = "log10_pixel_exposure"
+MAP_TILE_URL_TEMPLATE = "/api/map/no2/tiles/{season}/{year}/{z}/{x}/{y}.mvt"
 CITY_NAME_FIELDS = ("city", "City", "CITY", "name", "Name", "NAME", "city_name", "CITY_NAME", "urban_area", "URBAN_AREA")
 COUNTRY_FIELDS = ("country", "Country", "COUNTRY", "adm0_name", "ADM0_NAME", "admin", "ADMIN", "nation", "NATION")
+COUNTRY_NAME_FIELDS = COUNTRY_FIELDS + ("name", "Name", "NAME", "sovereignt", "SOVEREIGNT")
 
 
 @dataclass(frozen=True)
@@ -56,10 +63,51 @@ class CityPopulation:
     lon: Any
     lat: Any
     population: Any
+    west: Any | None = None
+    south: Any | None = None
+    east: Any | None = None
+    north: Any | None = None
+    density_people_per_km2: Any | None = None
 
     @property
     def population_total(self) -> float:
         return float(self.population.sum())
+
+    def population_total_above_density(self, threshold_people_per_km2: float) -> float:
+        if self.density_people_per_km2 is None:
+            return self.population_total
+
+        import numpy as np
+
+        population = np.asarray(self.population, dtype="float64")
+        density = np.asarray(self.density_people_per_km2, dtype="float64")
+        valid = np.isfinite(population) & (population > 0) & np.isfinite(density) & (density >= threshold_people_per_km2)
+        if not np.any(valid):
+            return 0.0
+        return float(np.sum(population[valid]))
+
+
+@dataclass
+class MapPixelAccumulator:
+    city: str
+    country: str
+    lon: float
+    lat: float
+    west: float
+    south: float
+    east: float
+    north: float
+    population_count: float
+    density_people_per_km2: float
+    no2_sum_by_key: dict[tuple[int, str], float] = field(default_factory=lambda: defaultdict(float))
+    count_by_key: dict[tuple[int, str], int] = field(default_factory=lambda: defaultdict(int))
+
+    def add(self, year: int, season: str, no2_column: float) -> None:
+        if not math.isfinite(no2_column):
+            return
+        key = (year, season)
+        self.no2_sum_by_key[key] += no2_column
+        self.count_by_key[key] += 1
 
 
 @dataclass
@@ -145,6 +193,16 @@ def seasons_for_month(month: int) -> tuple[str, ...]:
     return tuple(seasons)
 
 
+def season_year_for_month(year: int, month: int, season: str) -> int:
+    if season == "DJF" and month == 12:
+        return year + 1
+    return year
+
+
+def season_keys_for_month(year: int, month: int) -> tuple[tuple[int, str], ...]:
+    return tuple((season_year_for_month(year, month, season), season) for season in seasons_for_month(month))
+
+
 def load_city_polygons(path: Path) -> list[CityPolygon]:
     if not path.exists() or not path.is_file():
         raise FileNotFoundError(f"City polygons GeoJSON not found: {path}")
@@ -202,6 +260,66 @@ def load_city_polygons(path: Path) -> list[CityPolygon]:
         )
     if not rows:
         raise ValueError("City polygons GeoJSON did not contain any usable polygon features")
+
+    return rows
+
+
+def load_country_polygons(path: Path) -> list[CityPolygon]:
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"Country polygons GeoJSON not found: {path}")
+    if path.suffix.lower() not in {".geojson", ".json"}:
+        raise ValueError(f"Country polygons must be a GeoJSON file: {path}")
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Country polygons file is not valid GeoJSON: {path}") from exc
+
+    if payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list):
+        raise ValueError("Country polygons GeoJSON must be a FeatureCollection with features")
+
+    from shapely.geometry import shape
+
+    rows: list[CityPolygon] = []
+    missing_properties = []
+    bad_geometries = []
+
+    for index, feature in enumerate(payload["features"], start=1):
+        properties = feature.get("properties") or {}
+        name = first_property(properties, COUNTRY_NAME_FIELDS)
+        if not name:
+            missing_properties.append(index)
+            continue
+
+        try:
+            geometry = shape(feature.get("geometry"))
+        except Exception:  # noqa: BLE001 - shapely raises multiple geometry exceptions here.
+            bad_geometries.append(index)
+            continue
+
+        if geometry.is_empty or geometry.geom_type not in {"Polygon", "MultiPolygon"}:
+            bad_geometries.append(index)
+            continue
+        if not geometry.is_valid:
+            geometry = geometry.buffer(0)
+        if geometry.is_empty or geometry.geom_type not in {"Polygon", "MultiPolygon"}:
+            bad_geometries.append(index)
+            continue
+
+        rows.append(CityPolygon(name=name, country=name, geometry=geometry))
+
+    if missing_properties:
+        raise ValueError(
+            "Country polygons GeoJSON has feature(s) without usable country name properties: "
+            f"{', '.join(map(str, missing_properties[:10]))}"
+        )
+    if bad_geometries:
+        raise ValueError(
+            "Country polygons GeoJSON has feature(s) without valid polygon geometries: "
+            f"{', '.join(map(str, bad_geometries[:10]))}"
+        )
+    if not rows:
+        raise ValueError("Country polygons GeoJSON did not contain any usable polygon features")
 
     return rows
 
@@ -264,10 +382,33 @@ def extract_city_population(population_tif: Path, cities: list[CityPolygon]) -> 
             xs, ys = xy(transform, valid_rows, valid_cols, offset="center")
             lon = np.asarray(xs, dtype="float64")
             lat = np.asarray(ys, dtype="float64")
+            west_raw, north_raw = xy(transform, valid_rows, valid_cols, offset="ul")
+            east_raw, south_raw = xy(transform, valid_rows, valid_cols, offset="lr")
+            west = np.asarray(west_raw, dtype="float64")
+            east = np.asarray(east_raw, dtype="float64")
+            south = np.asarray(south_raw, dtype="float64")
+            north = np.asarray(north_raw, dtype="float64")
             if lonlat_transformer is not None:
                 lon, lat = lonlat_transformer.transform(lon, lat)
                 lon = np.asarray(lon, dtype="float64")
                 lat = np.asarray(lat, dtype="float64")
+                west, north = lonlat_transformer.transform(west, north)
+                east, south = lonlat_transformer.transform(east, south)
+                west = np.asarray(west, dtype="float64")
+                east = np.asarray(east, dtype="float64")
+                south = np.asarray(south, dtype="float64")
+                north = np.asarray(north, dtype="float64")
+
+            west, east = np.minimum(west, east), np.maximum(west, east)
+            south, north = np.minimum(south, north), np.maximum(south, north)
+            population = np.asarray(values[valid], dtype="float64")
+            pixel_area_km2 = estimate_pixel_area_km2(west, south, east, north, lat)
+            density_people_per_km2 = np.divide(
+                population,
+                pixel_area_km2,
+                out=np.zeros(population.shape, dtype="float64"),
+                where=pixel_area_km2 > 0,
+            )
 
             centroid = city.geometry.centroid
             rows.append(
@@ -278,7 +419,12 @@ def extract_city_population(population_tif: Path, cities: list[CityPolygon]) -> 
                     centroid_lat=float(centroid.y),
                     lon=lon,
                     lat=lat,
-                    population=values[valid],
+                    population=population,
+                    west=west,
+                    south=south,
+                    east=east,
+                    north=north,
+                    density_people_per_km2=density_people_per_km2,
                 )
             )
 
@@ -293,6 +439,18 @@ def clamp_window(window: Any, width: int, height: int, window_type: Any) -> Any 
     if col_stop <= col_start or row_stop <= row_start:
         return None
     return window_type(col_start, row_start, col_stop - col_start, row_stop - row_start)
+
+
+def estimate_pixel_area_km2(west: Any, south: Any, east: Any, north: Any, center_lat: Any) -> Any:
+    import numpy as np
+
+    lat_height_km = np.abs(np.asarray(north, dtype="float64") - np.asarray(south, dtype="float64")) * 111.32
+    lon_width_km = (
+        np.abs(np.asarray(east, dtype="float64") - np.asarray(west, dtype="float64"))
+        * 111.32
+        * np.maximum(0.01, np.cos(np.deg2rad(np.asarray(center_lat, dtype="float64"))))
+    )
+    return lat_height_km * lon_width_km
 
 
 def load_no2_grid(path: Path) -> dict[str, Any]:
@@ -399,60 +557,392 @@ def sample_grid(lat: Any, lon: Any, values: Any, sample_lat: Any, sample_lon: An
     return output
 
 
-def build_raw_dataset(no2_dir: Path, population_tif: Path, city_polygons: Path, out_dir: Path) -> dict[str, Any]:
+def build_raw_dataset(
+    no2_dir: Path,
+    population_tif: Path,
+    city_polygons: Path,
+    country_polygons: Path,
+    out_dir: Path,
+    tile_min_zoom: int = DEFAULT_TILE_MIN_ZOOM,
+    tile_max_zoom: int = DEFAULT_TILE_MAX_ZOOM,
+    build_map_tiles: bool = True,
+) -> dict[str, Any]:
     import numpy as np
 
     no2_files = detect_no2_files(no2_dir)
     city_shapes = load_city_polygons(city_polygons)
+    country_shapes = load_country_polygons(country_polygons)
     city_populations = extract_city_population(population_tif, city_shapes)
+    country_populations = extract_city_population(population_tif, country_shapes)
     city_accumulators = {city.name: CityAccumulator(city=city) for city in city_populations}
+    country_accumulators = {country.name: CityAccumulator(city=country) for country in country_populations}
+    urban_threshold = URBAN_THRESHOLD_PEOPLE_PER_KM2
+    map_pixels, map_pixel_indexes = build_map_pixel_accumulators(city_populations, urban_threshold)
     trend_accumulators: dict[int, dict[str, WeightedAccumulator]] = defaultdict(
         lambda: {season: WeightedAccumulator() for season in SEASONS}
     )
 
     for item in no2_files:
         grid = load_no2_grid(item.path)
+        for country in country_populations:
+            accumulate_population_region(
+                item=item,
+                grid=grid,
+                population_region=country,
+                accumulator=country_accumulators[country.name],
+            )
+
         for city in city_populations:
-            no2_values = sample_grid(grid["lat"], grid["lon"], grid["no2"], city.lat, city.lon)
-            valid = np.isfinite(no2_values) & np.isfinite(city.population) & (city.population > 0)
-            if not np.any(valid):
-                continue
+            no2_values = accumulate_population_region(
+                item=item,
+                grid=grid,
+                population_region=city,
+                accumulator=city_accumulators[city.name],
+                trend_accumulators=trend_accumulators,
+            )
 
-            weighted_no2 = no2_values[valid] * city.population[valid]
-            numerator = float(np.sum(weighted_no2))
-            denominator = float(np.sum(city.population[valid]))
-            coverage = denominator / city.population_total if city.population_total > 0 else 0.0
-            city_accumulators[city.name].monthly_coverages.append(coverage)
-
-            if grid["number_obs"] is not None:
-                obs_values = sample_grid(grid["lat"], grid["lon"], grid["number_obs"], city.lat, city.lon)
-                obs_valid = obs_values[valid]
-                if np.any(np.isfinite(obs_valid)):
-                    city_accumulators[city.name].monthly_number_obs.append(float(np.nanmean(obs_valid)))
-
-            for season in seasons_for_month(item.month):
-                city_accumulators[city.name].seasons[season].add(numerator, denominator)
-                trend_accumulators[item.year][season].add(numerator, denominator)
+            if city.name in map_pixel_indexes:
+                source_indexes, accumulator_indexes = map_pixel_indexes[city.name]
+                map_no2_values = no2_values[source_indexes]
+                map_valid = np.isfinite(map_no2_values)
+                for accumulator_index, no2_column in zip(accumulator_indexes[map_valid], map_no2_values[map_valid], strict=False):
+                    for season_year, season in season_keys_for_month(item.year, item.month):
+                        map_pixels[int(accumulator_index)].add(season_year, season, float(no2_column))
 
     cities_pwe = build_cities_pwe(city_accumulators)
+    country_pwe = build_country_pwe(country_accumulators, urban_threshold)
     health_impact = build_health_impact(cities_pwe)
     seasonal_trend = build_seasonal_trend(trend_accumulators)
-    summary = build_summary(cities_pwe, seasonal_trend, coverage_metadata(no2_files), population_tif, city_polygons)
+    summary = build_summary(
+        cities_pwe=cities_pwe,
+        country_pwe=country_pwe,
+        seasonal_trend=seasonal_trend,
+        coverage=coverage_metadata(no2_files),
+        population_tif=population_tif,
+        city_polygons=city_polygons,
+        country_polygons=country_polygons,
+        no2_files=no2_files,
+    )
 
     write_dataset_cache(
         out_dir=out_dir,
+        country_pwe=country_pwe,
         cities_pwe=cities_pwe,
         health_impact=health_impact,
         seasonal_trend=seasonal_trend,
         summary=summary,
     )
 
+    map_tile_metadata = None
+    if build_map_tiles:
+        map_tile_metadata = write_map_tile_cache(
+            out_dir=out_dir,
+            pixels=map_pixels,
+            min_zoom=tile_min_zoom,
+            max_zoom=tile_max_zoom,
+            urban_threshold_people_per_km2=urban_threshold,
+        )
+
     return {
+        "country_pwe": country_pwe,
         "cities_pwe": cities_pwe,
         "health_impact": health_impact,
         "seasonal_trend": seasonal_trend,
         "summary": summary,
+        "map_tile_metadata": map_tile_metadata,
     }
+
+
+def accumulate_population_region(
+    item: No2File,
+    grid: Mapping[str, Any],
+    population_region: CityPopulation,
+    accumulator: CityAccumulator,
+    trend_accumulators: dict[int, dict[str, WeightedAccumulator]] | None = None,
+) -> Any:
+    import numpy as np
+
+    no2_values = sample_grid(grid["lat"], grid["lon"], grid["no2"], population_region.lat, population_region.lon)
+    valid = np.isfinite(no2_values) & np.isfinite(population_region.population) & (population_region.population > 0)
+    if not np.any(valid):
+        return no2_values
+
+    weighted_no2 = no2_values[valid] * population_region.population[valid]
+    numerator = float(np.sum(weighted_no2))
+    denominator = float(np.sum(population_region.population[valid]))
+    coverage = denominator / population_region.population_total if population_region.population_total > 0 else 0.0
+    accumulator.monthly_coverages.append(coverage)
+
+    if grid["number_obs"] is not None:
+        obs_values = sample_grid(grid["lat"], grid["lon"], grid["number_obs"], population_region.lat, population_region.lon)
+        obs_valid = obs_values[valid]
+        if np.any(np.isfinite(obs_valid)):
+            accumulator.monthly_number_obs.append(float(np.nanmean(obs_valid)))
+
+    for season_year, season in season_keys_for_month(item.year, item.month):
+        accumulator.seasons[season].add(numerator, denominator)
+        if trend_accumulators is not None:
+            trend_accumulators[season_year][season].add(numerator, denominator)
+
+    return no2_values
+
+
+def build_map_pixel_accumulators(
+    city_populations: Iterable[CityPopulation],
+    urban_threshold_people_per_km2: float,
+) -> tuple[list[MapPixelAccumulator], dict[str, tuple[Any, Any]]]:
+    import numpy as np
+
+    pixels: list[MapPixelAccumulator] = []
+    indexes_by_city: dict[str, tuple[Any, Any]] = {}
+
+    for city in city_populations:
+        if city.west is None or city.south is None or city.east is None or city.north is None or city.density_people_per_km2 is None:
+            continue
+
+        population = np.asarray(city.population, dtype="float64")
+        density = np.asarray(city.density_people_per_km2, dtype="float64")
+        urban = np.isfinite(population) & (population > 0) & np.isfinite(density) & (density >= urban_threshold_people_per_km2)
+        source_indexes = np.nonzero(urban)[0]
+        if source_indexes.size == 0:
+            continue
+
+        accumulator_indexes = []
+        lon = np.asarray(city.lon, dtype="float64")
+        lat = np.asarray(city.lat, dtype="float64")
+        west = np.asarray(city.west, dtype="float64")
+        south = np.asarray(city.south, dtype="float64")
+        east = np.asarray(city.east, dtype="float64")
+        north = np.asarray(city.north, dtype="float64")
+
+        for source_index in source_indexes:
+            accumulator_indexes.append(len(pixels))
+            pixels.append(
+                MapPixelAccumulator(
+                    city=city.name,
+                    country=city.country,
+                    lon=float(lon[source_index]),
+                    lat=float(lat[source_index]),
+                    west=float(west[source_index]),
+                    south=float(south[source_index]),
+                    east=float(east[source_index]),
+                    north=float(north[source_index]),
+                    population_count=float(population[source_index]),
+                    density_people_per_km2=float(density[source_index]),
+                )
+            )
+
+        indexes_by_city[city.name] = (source_indexes, np.asarray(accumulator_indexes, dtype="int64"))
+
+    return pixels, indexes_by_city
+
+
+def write_map_tile_cache(
+    out_dir: Path,
+    pixels: Iterable[MapPixelAccumulator],
+    min_zoom: int,
+    max_zoom: int,
+    urban_threshold_people_per_km2: float,
+) -> dict[str, Any]:
+    rows = build_map_pixel_rows(pixels)
+    if not rows:
+        raise ValueError("No urban NO2/population pixels were available for map tile generation")
+
+    import mercantile
+    from mapbox_vector_tile import encode
+    from shapely.geometry import box, mapping
+
+    tile_parent = out_dir / "map_tiles"
+    target_root = tile_parent / "no2"
+    temp_root = tile_parent / "no2.tmp"
+    if temp_root.exists():
+        shutil.rmtree(temp_root)
+    temp_root.mkdir(parents=True, exist_ok=True)
+
+    grouped_features: dict[tuple[str, int, int, int, int], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        for zoom in range(min_zoom, max_zoom + 1):
+            for tile in mercantile.tiles(row["west"], row["south"], row["east"], row["north"], [zoom]):
+                grouped_features[(row["season"], row["year"], zoom, tile.x, tile.y)].append(row)
+
+    for (season, year, zoom, x, y), tile_rows in grouped_features.items():
+        bounds = mercantile.bounds(x, y, zoom)
+        tile_bounds = box(bounds.west, bounds.south, bounds.east, bounds.north)
+        features = []
+        for row in tile_rows:
+            geometry = box(row["west"], row["south"], row["east"], row["north"]).intersection(tile_bounds)
+            if geometry.is_empty:
+                continue
+            features.append(
+                {
+                    "geometry": mapping(geometry),
+                    "properties": {
+                        "lon": row["lon"],
+                        "lat": row["lat"],
+                        "season": season,
+                        "year": year,
+                        "city": row["city"],
+                        "country": row["country"],
+                        "no2_column_molec_cm2": row["no2_column_molec_cm2"],
+                        "population_count": row["population_count"],
+                        "density_people_per_km2": row["density_people_per_km2"],
+                        "pixel_exposure": row["pixel_exposure"],
+                        "log10_pixel_exposure": row["log10_pixel_exposure"],
+                        "npwei": row["npwei"],
+                    },
+                }
+            )
+        if not features:
+            continue
+
+        tile_bytes = encode(
+            [{"name": MAP_TILE_LAYER_NAME, "features": features}],
+            default_options={
+                "quantize_bounds": (bounds.west, bounds.south, bounds.east, bounds.north),
+                "extents": 4096,
+            },
+        )
+        tile_path = temp_root / season / str(year) / str(zoom) / str(x) / f"{y}.mvt"
+        tile_path.parent.mkdir(parents=True, exist_ok=True)
+        tile_path.write_bytes(tile_bytes)
+
+    metadata = build_map_tile_metadata(rows, min_zoom, max_zoom, urban_threshold_people_per_km2)
+    write_json(temp_root / "metadata.json", metadata)
+
+    if target_root.exists():
+        shutil.rmtree(target_root)
+    temp_root.rename(target_root)
+    return metadata
+
+
+def build_map_pixel_rows(pixels: Iterable[MapPixelAccumulator]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    indexes_by_group: dict[tuple[int, str], list[int]] = defaultdict(list)
+
+    for pixel in pixels:
+        for key, count in pixel.count_by_key.items():
+            if count <= 0:
+                continue
+            year, season = key
+            no2_column = pixel.no2_sum_by_key[key] / count
+            pixel_exposure = no2_column * pixel.population_count
+            if not math.isfinite(pixel_exposure) or pixel_exposure <= 0:
+                continue
+
+            row = {
+                "city": pixel.city,
+                "country": pixel.country,
+                "lon": pixel.lon,
+                "lat": pixel.lat,
+                "west": pixel.west,
+                "south": pixel.south,
+                "east": pixel.east,
+                "north": pixel.north,
+                "season": season,
+                "year": year,
+                "no2_column_molec_cm2": no2_column,
+                "population_count": pixel.population_count,
+                "density_people_per_km2": pixel.density_people_per_km2,
+                "pixel_exposure": pixel_exposure,
+                "log10_pixel_exposure": math.log10(pixel_exposure),
+                "npwei": 0,
+            }
+            indexes_by_group[(year, season)].append(len(rows))
+            rows.append(row)
+
+    for indexes in indexes_by_group.values():
+        values = {str(index): rows[index]["log10_pixel_exposure"] for index in indexes}
+        scores = normalize_scores(values)
+        for index in indexes:
+            rows[index]["npwei"] = scores[str(index)]
+
+    return rows
+
+
+def build_map_tile_metadata(
+    rows: list[dict[str, Any]],
+    min_zoom: int,
+    max_zoom: int,
+    urban_threshold_people_per_km2: float,
+) -> dict[str, Any]:
+    return {
+        "availableYears": sorted({int(row["year"]) for row in rows}),
+        "availableSeasons": [season for season in SEASONS if any(row["season"] == season for row in rows)],
+        "tileUrlTemplate": MAP_TILE_URL_TEMPLATE,
+        "bounds": [
+            min(float(row["west"]) for row in rows),
+            min(float(row["south"]) for row in rows),
+            max(float(row["east"]) for row in rows),
+            max(float(row["north"]) for row in rows),
+        ],
+        "minzoom": min_zoom,
+        "maxzoom": max_zoom,
+        "layerName": MAP_TILE_LAYER_NAME,
+        "valueField": MAP_TILE_VALUE_FIELD,
+        "no2Column": numeric_range(rows, "no2_column_molec_cm2"),
+        "populationCount": numeric_range(rows, "population_count"),
+        "pixelExposure": numeric_range(rows, "pixel_exposure"),
+        "log10PixelExposure": numeric_range(rows, "log10_pixel_exposure"),
+        "rangesBySeasonYear": numeric_ranges_by_season_year(rows),
+        "units": {
+            "no2Column": NO2_UNITS,
+            "populationCount": "people",
+            "pixelExposure": "molec cm-2 people",
+            "log10PixelExposure": "log10(molec cm-2 people)",
+            "npwei": "normalized 0-100 index",
+        },
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "seasonYearDefinition": "Annual and JJA use calendar years; DJF is keyed to Jan/Feb year and includes Dec(previous year), Jan, and Feb.",
+        "urbanThresholdPeoplePerKm2": urban_threshold_people_per_km2,
+        "featureProperties": [
+            "lon",
+            "lat",
+            "season",
+            "year",
+            "city",
+            "country",
+            "no2_column_molec_cm2",
+            "population_count",
+            "density_people_per_km2",
+            "pixel_exposure",
+            "log10_pixel_exposure",
+            "npwei",
+        ],
+    }
+
+
+def numeric_range(rows: Iterable[Mapping[str, Any]], field: str) -> dict[str, float]:
+    values = [float(row[field]) for row in rows if is_finite_number(row.get(field))]
+    if not values:
+        raise ValueError(f"No finite values are available for {field}")
+    return {"min": min(values), "max": max(values)}
+
+
+def numeric_ranges_by_season_year(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+    output: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    rows_by_group: dict[tuple[str, int], list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        season = row.get("season")
+        year = row.get("year")
+        if not isinstance(season, str) or not isinstance(year, int):
+            continue
+        rows_by_group[(season, year)].append(row)
+
+    for season in SEASONS:
+        for (group_season, year), group_rows in sorted(rows_by_group.items()):
+            if group_season != season:
+                continue
+            output.setdefault(season, {})[str(year)] = {
+                "no2Column": numeric_range(group_rows, "no2_column_molec_cm2"),
+                "populationCount": numeric_range(group_rows, "population_count"),
+                "pixelExposure": numeric_range(group_rows, "pixel_exposure"),
+                "log10PixelExposure": numeric_range(group_rows, "log10_pixel_exposure"),
+            }
+    return output
+
+
+def is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and math.isfinite(float(value))
 
 
 def build_cities_pwe(city_accumulators: Mapping[str, CityAccumulator]) -> dict[str, dict[str, Any]]:
@@ -487,6 +977,44 @@ def build_cities_pwe(city_accumulators: Mapping[str, CityAccumulator]) -> dict[s
 
     for season in SEASONS:
         scores = normalize_scores({name: float(row[f"{season}_pwe"]) for name, row in rows.items()})
+        for name, score in scores.items():
+            rows[name][f"{season}_npwei"] = score
+
+    return rows
+
+
+def build_country_pwe(
+    country_accumulators: Mapping[str, CityAccumulator],
+    urban_threshold_people_per_km2: float,
+) -> dict[str, dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+
+    for name, accumulator in country_accumulators.items():
+        season_values = {season: accumulator.seasons[season].value() for season in SEASONS}
+        if any(value is None for value in season_values.values()):
+            missing.append(name)
+            continue
+
+        country = accumulator.city
+        rows[name] = {
+            "DJF": season_values["DJF"],
+            "JJA": season_values["JJA"],
+            "Annual": season_values["Annual"],
+            "urban_population_millions": country.population_total_above_density(urban_threshold_people_per_km2) / 1_000_000,
+            "total_population_millions": country.population_total / 1_000_000,
+            "coverage_fraction_mean": mean_or_none(accumulator.monthly_coverages),
+            "number_obs_mean": mean_or_none(accumulator.monthly_number_obs),
+        }
+
+    if missing:
+        raise ValueError(
+            "No valid NO2/population overlap was available for every required season in country polygon(s): "
+            f"{', '.join(missing[:10])}"
+        )
+
+    for season in SEASONS:
+        scores = normalize_scores({name: float(row[season]) for name, row in rows.items()})
         for name, score in scores.items():
             rows[name][f"{season}_npwei"] = score
 
@@ -550,18 +1078,25 @@ def build_seasonal_trend(trend_accumulators: Mapping[int, Mapping[str, WeightedA
 
 def build_summary(
     cities_pwe: Mapping[str, Mapping[str, Any]],
+    country_pwe: Mapping[str, Mapping[str, Any]],
     seasonal_trend: Mapping[str, Mapping[str, float | None]],
     coverage: Mapping[str, Any],
     population_tif: Path,
     city_polygons: Path,
+    country_polygons: Path,
+    no2_files: Iterable[No2File],
 ) -> dict[str, Any]:
-    total_population = sum(float(row["population_total"]) for row in cities_pwe.values())
+    total_urban_population = sum(float(row["population_total"]) for row in cities_pwe.values())
+    total_country_population = sum(float(row.get("total_population_millions") or 0) for row in country_pwe.values()) * 1_000_000
 
     def weighted_city_pwe(season: str) -> float | None:
         denominator = sum(float(row["urban_pop"]) for row in cities_pwe.values())
         if denominator <= 0:
             return None
         return sum(float(row[f"{season}_pwe"]) * float(row["urban_pop"]) for row in cities_pwe.values()) / denominator
+
+    no2_file_list = list(no2_files)
+    generated_at = datetime.now(timezone.utc).isoformat()
 
     return {
         "wa_pwe_djf": weighted_city_pwe("DJF"),
@@ -570,46 +1105,50 @@ def build_summary(
         "years_covered": coverage["years_covered"],
         "months_by_year": coverage["months_by_year"],
         "partial_years": coverage["partial_years"],
-        "urban_threshold_people_per_km2": 50,
-        "total_urban_population": total_population,
-        "total_population": total_population,
+        "urban_threshold_people_per_km2": URBAN_THRESHOLD_PEOPLE_PER_KM2,
+        "total_urban_population": total_urban_population,
+        "total_population": total_country_population or total_urban_population,
+        "country_total_population": total_country_population or None,
         "no2_units": NO2_UNITS,
         "no2_variable": NO2_VARIABLE,
         "population_source": POPULATION_SOURCE,
         "population_raster": population_tif.name,
         "city_polygons": str(city_polygons),
+        "country_polygons": str(country_polygons),
+        "source_metadata": {
+            "no2_file_count": len(no2_file_list),
+            "no2_first_file": no2_file_list[0].path.name if no2_file_list else None,
+            "no2_last_file": no2_file_list[-1].path.name if no2_file_list else None,
+            "population_raster": str(population_tif),
+            "city_polygons": str(city_polygons),
+            "country_polygons": str(country_polygons),
+        },
         "formula": "PWE = sum(NO2_i * Pop_i) / sum(Pop_i)",
         "npwei_formula": "NPWEI = ((PWE - PWEmin) / (PWEmax - PWEmin)) * 100",
         "normalization_scope": "per season and per collection",
         "runtime_source": "cached JSON generated by scripts/build_raw_dataset.py",
+        "generated_at": generated_at,
         "seasonal_trend": seasonal_trend,
     }
 
 
 def write_dataset_cache(
     out_dir: Path,
+    country_pwe: Mapping[str, Any],
     cities_pwe: Mapping[str, Any],
     health_impact: Mapping[str, Any],
     seasonal_trend: Mapping[str, Any],
     summary: Mapping[str, Any],
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    country_source = out_dir / "country_pwe.json"
-    if not country_source.exists():
-        country_source = DEFAULT_COUNTRY_CACHE
-    if not country_source.exists():
-        raise FileNotFoundError(
-            "country_pwe.json must already exist in the output directory or backend app/dataset_cache; "
-            "country PWE remains sourced from the existing JSON cache for this pass"
-        )
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
+        write_json(tmp_dir / "country_pwe.json", country_pwe)
         write_json(tmp_dir / "cities_pwe.json", cities_pwe)
         write_json(tmp_dir / "health_impact.json", health_impact)
         write_json(tmp_dir / "seasonal_trend.json", seasonal_trend)
         write_json(tmp_dir / "summary.json", summary)
-        shutil.copyfile(country_source, tmp_dir / "country_pwe.json")
 
         for filename in ("cities_pwe.json", "health_impact.json", "seasonal_trend.json", "summary.json", "country_pwe.json"):
             shutil.copyfile(tmp_dir / filename, out_dir / filename)
@@ -631,14 +1170,24 @@ def main() -> None:
     parser.add_argument("--no2-dir", required=True, type=Path, help="Folder containing HAQ monthly .nc4 files.")
     parser.add_argument("--population-tif", required=True, type=Path, help="Path to gpw-v4-population-count_2020.tif.")
     parser.add_argument("--city-polygons", required=True, type=Path, help="GeoJSON FeatureCollection with city polygons.")
+    parser.add_argument("--country-polygons", required=True, type=Path, help="GeoJSON FeatureCollection with country polygons.")
     parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, type=Path, help="Output cache directory.")
+    parser.add_argument("--tile-min-zoom", default=DEFAULT_TILE_MIN_ZOOM, type=int, help="Minimum vector tile zoom to precompute.")
+    parser.add_argument("--tile-max-zoom", default=DEFAULT_TILE_MAX_ZOOM, type=int, help="Maximum vector tile zoom to precompute.")
+    parser.add_argument("--skip-map-tiles", action="store_true", help="Only rebuild JSON summary files; do not write MVT map tiles.")
     args = parser.parse_args()
+    if args.tile_min_zoom > args.tile_max_zoom:
+        raise ValueError("--tile-min-zoom must be less than or equal to --tile-max-zoom")
 
     build_raw_dataset(
         no2_dir=args.no2_dir,
         population_tif=args.population_tif,
         city_polygons=args.city_polygons,
+        country_polygons=args.country_polygons,
         out_dir=args.out_dir,
+        tile_min_zoom=args.tile_min_zoom,
+        tile_max_zoom=args.tile_max_zoom,
+        build_map_tiles=not args.skip_map_tiles,
     )
     print(f"Wrote raw-derived dataset cache to {args.out_dir}")
 
