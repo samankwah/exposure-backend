@@ -35,17 +35,28 @@ python scripts/refresh_dataset.py --source-base-url https://raw.githubuserconten
 ```
 
 Key endpoints include `/api/dataset/country-pwe`, `/api/dataset/cities-pwe`, `/api/dataset/health-impact`, `/api/dataset/summary`, and `/api/dataset/adapted`.
+The `/api/no2/*` endpoints return aggregate country/city summary values for charts and KPIs; gridded map pixels are served only through the map tile endpoints below.
 
-To rebuild city PWE from raw HAQ TROPOMI monthly NetCDF4 files and the GPW 2020 population raster, provide a city polygon GeoJSON at build time:
+The authoritative rebuild path starts from raw HAQ TROPOMI monthly NetCDF4 files, the GPW 2020 population raster, city polygons, and country polygons:
 
 ```bash
-python scripts/build_raw_dataset.py \
+python scripts/generate_dataset.py \
   --no2-dir /path/to/haq-monthly-nc4 \
   --population-tif /path/to/gpw-v4-population-count_2020.tif \
-  --city-polygons /path/to/city-polygons.geojson
+  --city-polygons /path/to/city-polygons.geojson \
+  --country-polygons /path/to/country-polygons.geojson
 ```
 
-The raw ETL writes JSON into `app/dataset_cache` by default. Runtime API requests continue to read only those cached JSON files.
+The command generates `country_pwe.json`, `cities_pwe.json`, `health_impact.json`, `summary.json`, `seasonal_trend.json`, validates the schema, publishes backend cache files, syncs frontend fallback JSON, clears stale map caches, and writes vector tiles into `app/dataset_cache/map_tiles/no2` by default. Runtime API requests continue to read only those cached files.
+
+Celery can run the same path through `exposure.refresh_exposure_dataset`. Configure `EXPOSURE_NO2_DIR`, `EXPOSURE_POPULATION_TIF`, `EXPOSURE_CITY_POLYGONS`, `EXPOSURE_COUNTRY_POLYGONS`, and optionally `EXPOSURE_DATASET_REFRESH_SCHEDULE_SECONDS`.
+
+NO2 map tiles are exposed through:
+
+- `GET /api/map/no2/metadata`
+- `GET /api/map/no2/tiles/{season}/{year}/{z}/{x}/{y}.mvt`
+
+Tiles contain population-screened pixels with `no2_column_molec_cm2`, `population_count`, `pixel_exposure`, `log10_pixel_exposure`, and optional `npwei` comparison values. The frontend map colors the primary NO2 layer by `log10_pixel_exposure`.
 
 ## Verification
 

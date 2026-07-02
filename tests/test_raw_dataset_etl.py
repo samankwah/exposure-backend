@@ -1,7 +1,11 @@
+import json
+import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.build_raw_dataset import No2File, coverage_metadata, parse_no2_monthly_filename
+from scripts.build_raw_dataset import No2File, build_raw_dataset, coverage_metadata, parse_no2_monthly_filename, season_keys_for_month
+from scripts.generate_dataset import DATASET_FILENAMES, validate_dataset_cache
 
 
 class RawDatasetEtlTests(unittest.TestCase):
@@ -28,6 +32,170 @@ class RawDatasetEtlTests(unittest.TestCase):
 
         self.assertEqual(metadata["years_covered"], [2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026])
         self.assertEqual(metadata["partial_years"], {"2026": {"months": [1, 2], "expected_months": 12, "observed_months": 2}})
+
+    def test_djf_season_year_uses_previous_december(self):
+        self.assertEqual(season_keys_for_month(2023, 12), ((2023, "Annual"), (2024, "DJF")))
+        self.assertEqual(season_keys_for_month(2024, 1), ((2024, "Annual"), (2024, "DJF")))
+        self.assertEqual(season_keys_for_month(2024, 6), ((2024, "Annual"), (2024, "JJA")))
+
+    @unittest.skipUnless(
+        all(
+            importlib.util.find_spec(module)
+            for module in ("numpy", "xarray", "h5netcdf", "rasterio", "shapely", "pyproj", "mercantile", "mapbox_vector_tile")
+        ),
+        "raw NetCDF/vector tile ETL dependencies are not installed",
+    )
+    def test_build_raw_dataset_generates_full_cache_from_small_fixture(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            no2_dir = root / "no2"
+            no2_dir.mkdir()
+            population_tif = root / "population.tif"
+            city_polygons = root / "cities.geojson"
+            country_polygons = root / "countries.geojson"
+            out_dir = root / "cache"
+
+            write_no2_fixture(no2_dir / "HAQ_TROPOMI_NO2_GLOBAL_QA75_L3_Monthly_012024.nc4", 1.0e15)
+            write_no2_fixture(no2_dir / "HAQ_TROPOMI_NO2_GLOBAL_QA75_L3_Monthly_022024.nc4", 1.5e15)
+            write_no2_fixture(no2_dir / "HAQ_TROPOMI_NO2_GLOBAL_QA75_L3_Monthly_062024.nc4", 2.0e15)
+            write_population_fixture(population_tif)
+            write_city_polygon_fixture(city_polygons)
+            write_country_polygon_fixture(country_polygons)
+
+            result = build_raw_dataset(
+                no2_dir=no2_dir,
+                population_tif=population_tif,
+                city_polygons=city_polygons,
+                country_polygons=country_polygons,
+                out_dir=out_dir,
+                tile_min_zoom=4,
+                tile_max_zoom=4,
+            )
+
+            validation = validate_dataset_cache(out_dir)
+            metadata = result["map_tile_metadata"]
+            tile_files = list((out_dir / "map_tiles" / "no2").rglob("*.mvt"))
+            tile_count = len(tile_files)
+            first_tile_size = tile_files[0].stat().st_size if tile_files else 0
+
+            country_pwe = json.loads((out_dir / "country_pwe.json").read_text(encoding="utf-8"))
+            cities_pwe = json.loads((out_dir / "cities_pwe.json").read_text(encoding="utf-8"))
+            summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+            output_files_exist = all((out_dir / filename).exists() for filename in DATASET_FILENAMES)
+
+        self.assertTrue(output_files_exist)
+        self.assertIn("Fixture Country", country_pwe)
+        self.assertIn("Fixture City", cities_pwe)
+        for season in ("Annual", "DJF", "JJA"):
+            self.assertIsInstance(country_pwe["Fixture Country"][season], float)
+            self.assertIsInstance(cities_pwe["Fixture City"][f"{season}_pwe"], float)
+        self.assertEqual(summary["years_covered"], [2024])
+        self.assertEqual(summary["partial_years"]["2024"]["observed_months"], 3)
+        self.assertEqual(summary["no2_units"], "molec cm-2")
+        self.assertIn("formula", summary)
+        self.assertIn("npwei_formula", summary)
+        self.assertIn("generated_at", summary)
+        self.assertIn("source_metadata", summary)
+        self.assertEqual(validation["countries"], 1)
+        self.assertEqual(validation["cities"], 1)
+        self.assertEqual(metadata["availableYears"], [2024])
+        self.assertEqual(metadata["availableSeasons"], ["Annual", "DJF", "JJA"])
+        self.assertEqual(metadata["valueField"], "log10_pixel_exposure")
+        self.assertEqual(metadata["units"]["no2Column"], "molec cm-2")
+        self.assertIn("rangesBySeasonYear", metadata)
+        self.assertIn("2024", metadata["rangesBySeasonYear"]["DJF"])
+        self.assertIn("Dec(previous year)", metadata["seasonYearDefinition"])
+        self.assertGreater(tile_count, 0)
+        self.assertGreater(first_tile_size, 0)
+
+
+def write_no2_fixture(path: Path, value: float) -> None:
+    import numpy as np
+    import xarray as xr
+
+    lat = np.asarray([0.0, 0.1, 0.2, 0.3, 0.4], dtype="float64")
+    lon = np.asarray([0.0, 0.1, 0.2, 0.3, 0.4], dtype="float64")
+    values = np.full((lat.size, lon.size), value, dtype="float64")
+    dataset = xr.Dataset(
+        {
+            "Tropospheric_NO2": (("lat", "lon"), values),
+            "Number_obs": (("lat", "lon"), np.ones_like(values)),
+            "Latitude": (("lat",), lat),
+            "Longitude": (("lon",), lon),
+        }
+    )
+    dataset.to_netcdf(path, engine="h5netcdf")
+
+
+def write_population_fixture(path: Path) -> None:
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    values = np.full((4, 4), 10_000, dtype="float32")
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=values.shape[0],
+        width=values.shape[1],
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(0.0, 0.4, 0.1, 0.1),
+        nodata=0,
+    ) as dataset:
+        dataset.write(values, 1)
+
+
+def write_city_polygon_fixture(path: Path) -> None:
+    payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"city": "Fixture City", "country": "Fixture Country"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [0.0, 0.0],
+                            [0.4, 0.0],
+                            [0.4, 0.4],
+                            [0.0, 0.4],
+                            [0.0, 0.0],
+                        ]
+                    ],
+                },
+            }
+        ],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def write_country_polygon_fixture(path: Path) -> None:
+    payload = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"country": "Fixture Country"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [0.0, 0.0],
+                            [0.4, 0.0],
+                            [0.4, 0.4],
+                            [0.0, 0.4],
+                            [0.0, 0.0],
+                        ]
+                    ],
+                },
+            }
+        ],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
 
 
 if __name__ == "__main__":
