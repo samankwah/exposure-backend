@@ -11,7 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import serialize_response
 
 from app.main import (
+    FRONTEND_ALLOWED_ORIGINS,
     FRONTEND_DEV_ORIGIN_REGEX,
+    PRODUCTION_FRONTEND_ORIGIN,
     app,
     get_dashboard_summary,
     get_dataset_adapted,
@@ -25,8 +27,9 @@ from app.main import (
     get_map_no2_grid_metadata,
     get_map_no2_tile,
     get_root,
+    parse_allowed_origins,
 )
-from app.grid_map import clear_no2_grid_cache
+from app.grid_map import NO2_GRID_ROOT, clear_no2_grid_cache
 from app.map_tiles import clear_map_tile_cache
 from app.schemas import DatasetAdaptedResponse
 
@@ -65,6 +68,36 @@ class ApiRouteTests(unittest.TestCase):
         self.assertRegex("http://localhost:3001", re.compile(FRONTEND_DEV_ORIGIN_REGEX))
         self.assertRegex("http://127.0.0.1:3001", re.compile(FRONTEND_DEV_ORIGIN_REGEX))
         self.assertNotRegex("http://example.com:3001", re.compile(FRONTEND_DEV_ORIGIN_REGEX))
+
+    def test_cors_defaults_include_production_frontend_origin(self):
+        cors_middleware = next(middleware for middleware in app.user_middleware if middleware.cls is CORSMiddleware)
+
+        self.assertIn(PRODUCTION_FRONTEND_ORIGIN, FRONTEND_ALLOWED_ORIGINS)
+        self.assertIn(PRODUCTION_FRONTEND_ORIGIN, cors_middleware.kwargs["allow_origins"])
+        self.assertIn("http://localhost:3000", cors_middleware.kwargs["allow_origins"])
+        self.assertEqual(
+            parse_allowed_origins("https://example.com, http://localhost:3000/"),
+            ["https://example.com", "http://localhost:3000"],
+        )
+
+    def test_dataset_adapted_preflight_allows_production_frontend_origin(self):
+        response = request_app(
+            "OPTIONS",
+            "/api/dataset/adapted",
+            {
+                "Origin": PRODUCTION_FRONTEND_ORIGIN,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["headers"]["access-control-allow-origin"], PRODUCTION_FRONTEND_ORIGIN)
+
+    def test_dataset_adapted_get_allows_production_frontend_origin(self):
+        response = request_app("GET", "/api/dataset/adapted", {"Origin": PRODUCTION_FRONTEND_ORIGIN})
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["headers"]["access-control-allow-origin"], PRODUCTION_FRONTEND_ORIGIN)
 
     def test_raw_dataset_endpoints_return_expected_top_level_keys(self):
         self.assertIn("Nigeria", get_dataset_country_pwe())
@@ -186,6 +219,17 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.body, b"")
 
+    def test_repository_grid_cache_includes_production_2024_subset(self):
+        clear_no2_grid_cache()
+
+        body = get_map_no2_grid_metadata()
+
+        self.assertEqual(body["availableYears"], [2024])
+        self.assertEqual(body["availableSeasons"], ["Annual", "DJF", "JJA"])
+        self.assertEqual(body["featureCounts"], {"Annual:2024": 15228, "DJF:2024": 15228, "JJA:2024": 15228})
+        for season in ("Annual", "DJF", "JJA"):
+            self.assertTrue((NO2_GRID_ROOT / season / "2024.json").exists())
+
     def test_map_grid_endpoint_returns_cached_geojson(self):
         with patched_no2_grid_cache() as root:
             grid_path = root / "Annual" / "2024.json"
@@ -229,6 +273,49 @@ def serialize_route_response(path: str, body: dict) -> dict:
             is_coroutine=True,
         )
     )
+
+
+def request_app(method: str, path: str, headers: dict[str, str]) -> dict:
+    return asyncio.run(asgi_request_app(method, path, headers))
+
+
+async def asgi_request_app(method: str, path: str, headers: dict[str, str]) -> dict:
+    request_messages = [{"type": "http.request", "body": b"", "more_body": False}]
+    sent_messages: list[dict] = []
+
+    async def receive() -> dict:
+        if request_messages:
+            return request_messages.pop(0)
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        sent_messages.append(message)
+
+    await app(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "query_string": b"",
+            "headers": [(key.lower().encode("latin-1"), value.encode("latin-1")) for key, value in headers.items()],
+            "client": ("testclient", 50000),
+            "server": ("testserver", 80),
+        },
+        receive,
+        send,
+    )
+
+    start = next(message for message in sent_messages if message["type"] == "http.response.start")
+    body = b"".join(message.get("body", b"") for message in sent_messages if message["type"] == "http.response.body")
+    return {
+        "status": start["status"],
+        "headers": {key.decode("latin-1"): value.decode("latin-1") for key, value in start["headers"]},
+        "body": body,
+    }
 
 
 def sample_map_metadata() -> dict:

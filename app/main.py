@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from base64 import b64decode
 
 from fastapi import FastAPI, Query, Response
@@ -38,12 +39,29 @@ from .schemas import (
 
 app = FastAPI(title="West Africa NO2 Exposure API", version="0.1.0")
 
-FRONTEND_DEV_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+PRODUCTION_FRONTEND_ORIGIN = "https://no2exposure.netlify.app"
+DEFAULT_FRONTEND_ALLOWED_ORIGINS = (
+    PRODUCTION_FRONTEND_ORIGIN,
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
+FRONTEND_ALLOWED_ORIGINS_ENV = "FRONTEND_ALLOWED_ORIGINS"
 FRONTEND_DEV_ORIGIN_REGEX = r"^http://(localhost|127\.0\.0\.1):30\d{2}$"
+
+
+def parse_allowed_origins(value: str | None) -> list[str]:
+    if value is None:
+        return list(DEFAULT_FRONTEND_ALLOWED_ORIGINS)
+
+    origins = [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+    return origins or list(DEFAULT_FRONTEND_ALLOWED_ORIGINS)
+
+
+FRONTEND_ALLOWED_ORIGINS = parse_allowed_origins(os.getenv(FRONTEND_ALLOWED_ORIGINS_ENV))
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=FRONTEND_DEV_ORIGINS,
+    allow_origins=FRONTEND_ALLOWED_ORIGINS,
     allow_origin_regex=FRONTEND_DEV_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],

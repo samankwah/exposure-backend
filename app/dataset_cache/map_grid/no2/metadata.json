@@ -1,0 +1,118 @@
+{
+  "availableYears": [
+    2024
+  ],
+  "requestedYears": [
+    2024
+  ],
+  "availableSeasons": [
+    "Annual",
+    "DJF",
+    "JJA"
+  ],
+  "dataUrlTemplate": "/api/map/no2/grid/{season}/{year}.json",
+  "bounds": [
+    -17.599994659423828,
+    4.300004005432129,
+    14.600003242492676,
+    22.800003051757812
+  ],
+  "layerName": "no2_population_grid",
+  "valueField": "log10_pixel_exposure",
+  "no2Column": {
+    "min": 167559391346688.0,
+    "max": 7862662411059200.0
+  },
+  "populationCount": {
+    "min": 5961.9834632873535,
+    "max": 3298561.8579101562
+  },
+  "pixelExposure": {
+    "min": 1.5847054178751764e+18,
+    "max": 2.460341004393129e+22
+  },
+  "log10PixelExposure": {
+    "min": 18.199948542716832,
+    "max": 22.390995304689824
+  },
+  "rangesBySeasonYear": {
+    "Annual": {
+      "2024": {
+        "no2Column": {
+          "min": 405127171844778.7,
+          "max": 4839533134042453.0
+        },
+        "populationCount": {
+          "min": 5961.9834632873535,
+          "max": 3298561.8579101562
+        },
+        "pixelExposure": {
+          "min": 3.386162154821167e+18,
+          "max": 1.5963499406044835e+22
+        },
+        "log10PixelExposure": {
+          "min": 18.52970775154546,
+          "max": 22.203128100432387
+        }
+      }
+    },
+    "DJF": {
+      "2024": {
+        "no2Column": {
+          "min": 379767450763264.0,
+          "max": 7862662411059200.0
+        },
+        "populationCount": {
+          "min": 5961.9834632873535,
+          "max": 3298561.8579101562
+        },
+        "pixelExposure": {
+          "min": 2.601756963451986e+18,
+          "max": 2.460341004393129e+22
+        },
+        "log10PixelExposure": {
+          "min": 18.41526672559937,
+          "max": 22.390995304689824
+        }
+      }
+    },
+    "JJA": {
+      "2024": {
+        "no2Column": {
+          "min": 167559391346688.0,
+          "max": 3493237383058773.5
+        },
+        "populationCount": {
+          "min": 5961.9834632873535,
+          "max": 3298561.8579101562
+        },
+        "pixelExposure": {
+          "min": 1.5847054178751764e+18,
+          "max": 9.235063989501612e+21
+        },
+        "log10PixelExposure": {
+          "min": 18.199948542716832,
+          "max": 21.965439909001077
+        }
+      }
+    }
+  },
+  "units": {
+    "no2Column": "molec cm-2",
+    "populationCount": "people",
+    "pixelExposure": "molec cm-2 people",
+    "log10PixelExposure": "log10(molec cm-2 people)",
+    "npwei": "normalized 0-100 index"
+  },
+  "generatedAt": "2026-07-03T04:13:30.850753+00:00",
+  "seasonYearDefinition": "Annual and JJA use calendar years; DJF is keyed to Jan/Feb year and includes Dec(previous year), Jan, and Feb.",
+  "populationSource": "GPW v4 population count 2020",
+  "populationRaster": "gpw-v4-population-count_2020.tif",
+  "urbanThresholdPeoplePerKm2": 50.0,
+  "featureCounts": {
+    "Annual:2024": 15228,
+    "DJF:2024": 15228,
+    "JJA:2024": 15228
+  },
+  "formula": "PWE = NO2 column x population count per NO2 grid cell"
+}
