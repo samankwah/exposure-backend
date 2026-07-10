@@ -30,6 +30,8 @@ POPULATION_SOURCE = "GPW v4 population count 2020"
 DEFAULT_OUT_DIR = BACKEND_ROOT / "app" / "dataset_cache"
 SEASONS = ("Annual", "DJF", "JJA")
 URBAN_THRESHOLD_PEOPLE_PER_KM2 = 50.0
+MAP_TILE_VISUAL_DENSITY_THRESHOLD_PEOPLE_PER_KM2 = 0.0
+MAP_TILE_DISPLAY_QUANTILES = (0.02, 0.98)
 DEFAULT_TILE_MIN_ZOOM = 4
 DEFAULT_TILE_MAX_ZOOM = 8
 MAP_TILE_LAYER_NAME = "no2_pixels"
@@ -163,9 +165,39 @@ def detect_no2_files(no2_dir: Path) -> list[No2File]:
     return sorted(files, key=lambda item: (item.year, item.month, item.path.name))
 
 
-def coverage_metadata(files: Iterable[No2File]) -> dict[str, Any]:
+def normalize_years(years: Iterable[int] | None) -> list[int] | None:
+    if years is None:
+        return None
+
+    selected_years = sorted(set(int(year) for year in years))
+    if not selected_years:
+        raise ValueError("At least one year is required when filtering raw NO2 files")
+    return selected_years
+
+
+def no2_file_contributes_to_years(item: No2File, years: set[int]) -> bool:
+    return any(season_year in years for season_year, _season in season_keys_for_month(item.year, item.month))
+
+
+def filter_no2_files_for_years(files: Iterable[No2File], years: Iterable[int] | None) -> list[No2File]:
+    selected_years = normalize_years(years)
+    if selected_years is None:
+        return list(files)
+
+    year_set = set(selected_years)
+    filtered = [item for item in files if no2_file_contributes_to_years(item, year_set)]
+    if not filtered:
+        raise FileNotFoundError(f"No HAQ NO2 files contributed to requested years: {', '.join(map(str, selected_years))}")
+    return filtered
+
+
+def coverage_metadata(files: Iterable[No2File], years: Iterable[int] | None = None) -> dict[str, Any]:
+    selected_years = normalize_years(years)
+    year_set = set(selected_years) if selected_years is not None else None
     months_by_year: dict[int, set[int]] = defaultdict(set)
     for item in files:
+        if year_set is not None and item.year not in year_set:
+            continue
         months_by_year[item.year].add(item.month)
 
     years = sorted(months_by_year)
@@ -563,13 +595,16 @@ def build_raw_dataset(
     city_polygons: Path,
     country_polygons: Path,
     out_dir: Path,
+    years: Iterable[int] | None = None,
     tile_min_zoom: int = DEFAULT_TILE_MIN_ZOOM,
     tile_max_zoom: int = DEFAULT_TILE_MAX_ZOOM,
     build_map_tiles: bool = True,
 ) -> dict[str, Any]:
     import numpy as np
 
-    no2_files = detect_no2_files(no2_dir)
+    selected_years = normalize_years(years)
+    year_set = set(selected_years) if selected_years is not None else None
+    no2_files = filter_no2_files_for_years(detect_no2_files(no2_dir), selected_years)
     city_shapes = load_city_polygons(city_polygons)
     country_shapes = load_country_polygons(country_polygons)
     city_populations = extract_city_population(population_tif, city_shapes)
@@ -577,7 +612,11 @@ def build_raw_dataset(
     city_accumulators = {city.name: CityAccumulator(city=city) for city in city_populations}
     country_accumulators = {country.name: CityAccumulator(city=country) for country in country_populations}
     urban_threshold = URBAN_THRESHOLD_PEOPLE_PER_KM2
-    map_pixels, map_pixel_indexes = build_map_pixel_accumulators(city_populations, urban_threshold)
+    map_pixels, map_pixel_indexes = build_map_pixel_accumulators(
+        country_populations,
+        MAP_TILE_VISUAL_DENSITY_THRESHOLD_PEOPLE_PER_KM2,
+        include_city_name=False,
+    )
     trend_accumulators: dict[int, dict[str, WeightedAccumulator]] = defaultdict(
         lambda: {season: WeightedAccumulator() for season in SEASONS}
     )
@@ -585,29 +624,32 @@ def build_raw_dataset(
     for item in no2_files:
         grid = load_no2_grid(item.path)
         for country in country_populations:
-            accumulate_population_region(
+            country_no2_values = accumulate_population_region(
                 item=item,
                 grid=grid,
                 population_region=country,
                 accumulator=country_accumulators[country.name],
+                years=year_set,
             )
+            if country.name in map_pixel_indexes:
+                source_indexes, accumulator_indexes = map_pixel_indexes[country.name]
+                map_no2_values = country_no2_values[source_indexes]
+                map_valid = np.isfinite(map_no2_values)
+                for accumulator_index, no2_column in zip(accumulator_indexes[map_valid], map_no2_values[map_valid], strict=False):
+                    for season_year, season in season_keys_for_month(item.year, item.month):
+                        if year_set is not None and season_year not in year_set:
+                            continue
+                        map_pixels[int(accumulator_index)].add(season_year, season, float(no2_column))
 
         for city in city_populations:
-            no2_values = accumulate_population_region(
+            accumulate_population_region(
                 item=item,
                 grid=grid,
                 population_region=city,
                 accumulator=city_accumulators[city.name],
                 trend_accumulators=trend_accumulators,
+                years=year_set,
             )
-
-            if city.name in map_pixel_indexes:
-                source_indexes, accumulator_indexes = map_pixel_indexes[city.name]
-                map_no2_values = no2_values[source_indexes]
-                map_valid = np.isfinite(map_no2_values)
-                for accumulator_index, no2_column in zip(accumulator_indexes[map_valid], map_no2_values[map_valid], strict=False):
-                    for season_year, season in season_keys_for_month(item.year, item.month):
-                        map_pixels[int(accumulator_index)].add(season_year, season, float(no2_column))
 
     cities_pwe = build_cities_pwe(city_accumulators)
     country_pwe = build_country_pwe(country_accumulators, urban_threshold)
@@ -617,7 +659,7 @@ def build_raw_dataset(
         cities_pwe=cities_pwe,
         country_pwe=country_pwe,
         seasonal_trend=seasonal_trend,
-        coverage=coverage_metadata(no2_files),
+        coverage=coverage_metadata(no2_files, selected_years),
         population_tif=population_tif,
         city_polygons=city_polygons,
         country_polygons=country_polygons,
@@ -641,6 +683,7 @@ def build_raw_dataset(
             min_zoom=tile_min_zoom,
             max_zoom=tile_max_zoom,
             urban_threshold_people_per_km2=urban_threshold,
+            visual_density_threshold_people_per_km2=MAP_TILE_VISUAL_DENSITY_THRESHOLD_PEOPLE_PER_KM2,
         )
 
     return {
@@ -659,8 +702,17 @@ def accumulate_population_region(
     population_region: CityPopulation,
     accumulator: CityAccumulator,
     trend_accumulators: dict[int, dict[str, WeightedAccumulator]] | None = None,
+    years: set[int] | None = None,
 ) -> Any:
     import numpy as np
+
+    season_keys = tuple(
+        (season_year, season)
+        for season_year, season in season_keys_for_month(item.year, item.month)
+        if years is None or season_year in years
+    )
+    if not season_keys:
+        return np.full(population_region.population.shape, np.nan, dtype="float64")
 
     no2_values = sample_grid(grid["lat"], grid["lon"], grid["no2"], population_region.lat, population_region.lon)
     valid = np.isfinite(no2_values) & np.isfinite(population_region.population) & (population_region.population > 0)
@@ -679,7 +731,7 @@ def accumulate_population_region(
         if np.any(np.isfinite(obs_valid)):
             accumulator.monthly_number_obs.append(float(np.nanmean(obs_valid)))
 
-    for season_year, season in season_keys_for_month(item.year, item.month):
+    for season_year, season in season_keys:
         accumulator.seasons[season].add(numerator, denominator)
         if trend_accumulators is not None:
             trend_accumulators[season_year][season].add(numerator, denominator)
@@ -689,7 +741,8 @@ def accumulate_population_region(
 
 def build_map_pixel_accumulators(
     city_populations: Iterable[CityPopulation],
-    urban_threshold_people_per_km2: float,
+    minimum_density_people_per_km2: float,
+    include_city_name: bool = True,
 ) -> tuple[list[MapPixelAccumulator], dict[str, tuple[Any, Any]]]:
     import numpy as np
 
@@ -702,8 +755,8 @@ def build_map_pixel_accumulators(
 
         population = np.asarray(city.population, dtype="float64")
         density = np.asarray(city.density_people_per_km2, dtype="float64")
-        urban = np.isfinite(population) & (population > 0) & np.isfinite(density) & (density >= urban_threshold_people_per_km2)
-        source_indexes = np.nonzero(urban)[0]
+        visual = np.isfinite(population) & (population > 0) & np.isfinite(density) & (density >= minimum_density_people_per_km2)
+        source_indexes = np.nonzero(visual)[0]
         if source_indexes.size == 0:
             continue
 
@@ -719,7 +772,7 @@ def build_map_pixel_accumulators(
             accumulator_indexes.append(len(pixels))
             pixels.append(
                 MapPixelAccumulator(
-                    city=city.name,
+                    city=city.name if include_city_name else "",
                     country=city.country,
                     lon=float(lon[source_index]),
                     lat=float(lat[source_index]),
@@ -743,14 +796,14 @@ def write_map_tile_cache(
     min_zoom: int,
     max_zoom: int,
     urban_threshold_people_per_km2: float,
+    visual_density_threshold_people_per_km2: float,
 ) -> dict[str, Any]:
     rows = build_map_pixel_rows(pixels)
     if not rows:
-        raise ValueError("No urban NO2/population pixels were available for map tile generation")
+        raise ValueError("No positive NO2/population pixels were available for map tile generation")
 
     import mercantile
     from mapbox_vector_tile import encode
-    from shapely.geometry import box, mapping
 
     tile_parent = out_dir / "map_tiles"
     target_root = tile_parent / "no2"
@@ -767,15 +820,28 @@ def write_map_tile_cache(
 
     for (season, year, zoom, x, y), tile_rows in grouped_features.items():
         bounds = mercantile.bounds(x, y, zoom)
-        tile_bounds = box(bounds.west, bounds.south, bounds.east, bounds.north)
         features = []
         for row in tile_rows:
-            geometry = box(row["west"], row["south"], row["east"], row["north"]).intersection(tile_bounds)
-            if geometry.is_empty:
+            west = max(float(row["west"]), bounds.west)
+            south = max(float(row["south"]), bounds.south)
+            east = min(float(row["east"]), bounds.east)
+            north = min(float(row["north"]), bounds.north)
+            if east <= west or north <= south:
                 continue
             features.append(
                 {
-                    "geometry": mapping(geometry),
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [west, south],
+                                [east, south],
+                                [east, north],
+                                [west, north],
+                                [west, south],
+                            ]
+                        ],
+                    },
                     "properties": {
                         "lon": row["lon"],
                         "lat": row["lat"],
@@ -806,7 +872,13 @@ def write_map_tile_cache(
         tile_path.parent.mkdir(parents=True, exist_ok=True)
         tile_path.write_bytes(tile_bytes)
 
-    metadata = build_map_tile_metadata(rows, min_zoom, max_zoom, urban_threshold_people_per_km2)
+    metadata = build_map_tile_metadata(
+        rows,
+        min_zoom,
+        max_zoom,
+        urban_threshold_people_per_km2,
+        visual_density_threshold_people_per_km2,
+    )
     write_json(temp_root / "metadata.json", metadata)
 
     if target_root.exists():
@@ -864,7 +936,12 @@ def build_map_tile_metadata(
     min_zoom: int,
     max_zoom: int,
     urban_threshold_people_per_km2: float,
+    visual_density_threshold_people_per_km2: float,
 ) -> dict[str, Any]:
+    feature_counts: dict[str, int] = defaultdict(int)
+    for row in rows:
+        feature_counts[f"{row['season']}:{row['year']}"] += 1
+
     return {
         "availableYears": sorted({int(row["year"]) for row in rows}),
         "availableSeasons": [season for season in SEASONS if any(row["season"] == season for row in rows)],
@@ -884,6 +961,13 @@ def build_map_tile_metadata(
         "pixelExposure": numeric_range(rows, "pixel_exposure"),
         "log10PixelExposure": numeric_range(rows, "log10_pixel_exposure"),
         "rangesBySeasonYear": numeric_ranges_by_season_year(rows),
+        "displayLog10PixelExposure": quantile_range(rows, "log10_pixel_exposure", *MAP_TILE_DISPLAY_QUANTILES),
+        "displayRangesBySeasonYear": display_ranges_by_season_year(rows),
+        "displayQuantiles": {
+            "field": "log10_pixel_exposure",
+            "lower": MAP_TILE_DISPLAY_QUANTILES[0],
+            "upper": MAP_TILE_DISPLAY_QUANTILES[1],
+        },
         "units": {
             "no2Column": NO2_UNITS,
             "populationCount": "people",
@@ -894,6 +978,14 @@ def build_map_tile_metadata(
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "seasonYearDefinition": "Annual and JJA use calendar years; DJF is keyed to Jan/Feb year and includes Dec(previous year), Jan, and Feb.",
         "urbanThresholdPeoplePerKm2": urban_threshold_people_per_km2,
+        "visualDensityThresholdPeoplePerKm2": visual_density_threshold_people_per_km2,
+        "visualPixelExposureMin": 0.0,
+        "visualPixelExposureThreshold": {
+            "field": "pixel_exposure",
+            "minExclusive": 0.0,
+        },
+        "source": "raw_no2_population_country_boundary",
+        "featureCounts": dict(sorted(feature_counts.items())),
         "featureProperties": [
             "lon",
             "lat",
@@ -939,6 +1031,58 @@ def numeric_ranges_by_season_year(rows: Iterable[Mapping[str, Any]]) -> dict[str
                 "log10PixelExposure": numeric_range(group_rows, "log10_pixel_exposure"),
             }
     return output
+
+
+def display_ranges_by_season_year(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+    output: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    rows_by_group: dict[tuple[str, int], list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        season = row.get("season")
+        year = row.get("year")
+        if not isinstance(season, str) or not isinstance(year, int):
+            continue
+        rows_by_group[(season, year)].append(row)
+
+    for season in SEASONS:
+        for (group_season, year), group_rows in sorted(rows_by_group.items()):
+            if group_season != season:
+                continue
+            output.setdefault(season, {})[str(year)] = {
+                "log10PixelExposure": quantile_range(
+                    group_rows,
+                    "log10_pixel_exposure",
+                    *MAP_TILE_DISPLAY_QUANTILES,
+                )
+            }
+    return output
+
+
+def quantile_range(rows: Iterable[Mapping[str, Any]], field: str, lower_quantile: float, upper_quantile: float) -> dict[str, float]:
+    values = sorted(float(row[field]) for row in rows if is_finite_number(row.get(field)))
+    if not values:
+        raise ValueError(f"No finite values are available for {field}")
+    lower = quantile(values, lower_quantile)
+    upper = quantile(values, upper_quantile)
+    return {
+        "min": lower,
+        "max": upper,
+        "p02": lower,
+        "p98": upper,
+    }
+
+
+def quantile(sorted_values: list[float], percentile: float) -> float:
+    if not sorted_values:
+        raise ValueError("At least one value is required to compute a quantile")
+
+    clamped = min(1.0, max(0.0, percentile))
+    position = (len(sorted_values) - 1) * clamped
+    lower_index = math.floor(position)
+    upper_index = math.ceil(position)
+    lower_value = sorted_values[lower_index]
+    upper_value = sorted_values[upper_index]
+    ratio = position - lower_index
+    return float(lower_value + (upper_value - lower_value) * ratio)
 
 
 def is_finite_number(value: Any) -> bool:
@@ -1172,6 +1316,7 @@ def main() -> None:
     parser.add_argument("--city-polygons", required=True, type=Path, help="GeoJSON FeatureCollection with city polygons.")
     parser.add_argument("--country-polygons", required=True, type=Path, help="GeoJSON FeatureCollection with country polygons.")
     parser.add_argument("--out-dir", default=DEFAULT_OUT_DIR, type=Path, help="Output cache directory.")
+    parser.add_argument("--years", nargs="+", type=int, help="Output years to generate, e.g. --years 2020 2021 2022 2023 2024 2025.")
     parser.add_argument("--tile-min-zoom", default=DEFAULT_TILE_MIN_ZOOM, type=int, help="Minimum vector tile zoom to precompute.")
     parser.add_argument("--tile-max-zoom", default=DEFAULT_TILE_MAX_ZOOM, type=int, help="Maximum vector tile zoom to precompute.")
     parser.add_argument("--skip-map-tiles", action="store_true", help="Only rebuild JSON summary files; do not write MVT map tiles.")
@@ -1185,6 +1330,7 @@ def main() -> None:
         city_polygons=args.city_polygons,
         country_polygons=args.country_polygons,
         out_dir=args.out_dir,
+        years=args.years,
         tile_min_zoom=args.tile_min_zoom,
         tile_max_zoom=args.tile_max_zoom,
         build_map_tiles=not args.skip_map_tiles,

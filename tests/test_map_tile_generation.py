@@ -11,7 +11,7 @@ class MapTileGenerationTests(unittest.TestCase):
         all(importlib.util.find_spec(module) for module in ("mercantile", "mapbox_vector_tile")),
         "vector tile dependencies are not installed",
     )
-    def test_build_map_tiles_from_grid_cache_filters_grid_and_writes_mvt(self):
+    def test_build_map_tiles_from_grid_cache_includes_positive_low_density_pwe_cells(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             grid_root = root / "map_grid" / "no2"
@@ -24,7 +24,6 @@ class MapTileGenerationTests(unittest.TestCase):
                 out_root=out_root,
                 tile_min_zoom=4,
                 tile_max_zoom=4,
-                density_threshold=50,
             )
             tile_files = list(out_root.rglob("*.mvt"))
             tile_count = len(tile_files)
@@ -33,13 +32,24 @@ class MapTileGenerationTests(unittest.TestCase):
         self.assertEqual(metadata["availableYears"], [2024])
         self.assertEqual(metadata["availableSeasons"], ["Annual", "DJF", "JJA"])
         self.assertEqual(metadata["tileUrlTemplate"], "/api/map/no2/tiles/{season}/{year}/{z}/{x}/{y}.mvt")
-        self.assertEqual(metadata["featureCounts"], {"Annual:2024": 1, "DJF:2024": 1, "JJA:2024": 1})
+        self.assertEqual(metadata["featureCounts"], {"Annual:2024": 2, "DJF:2024": 2, "JJA:2024": 2})
         self.assertEqual(metadata["valueField"], "log10_pixel_exposure")
         self.assertEqual(metadata["layerName"], "no2_pixels")
         self.assertEqual(metadata["log10PixelExposure"], {"min": 18.0, "max": 20.0})
         self.assertEqual(metadata["rangesBySeasonYear"]["Annual"]["2024"]["log10PixelExposure"], {"min": 19.0, "max": 19.0})
-        self.assertEqual(metadata["rangesBySeasonYear"]["DJF"]["2024"]["log10PixelExposure"], {"min": 20.0, "max": 20.0})
-        self.assertEqual(metadata["rangesBySeasonYear"]["JJA"]["2024"]["log10PixelExposure"], {"min": 18.0, "max": 18.0})
+        self.assertEqual(metadata["rangesBySeasonYear"]["DJF"]["2024"]["log10PixelExposure"], {"min": 19.0, "max": 20.0})
+        self.assertEqual(metadata["rangesBySeasonYear"]["JJA"]["2024"]["log10PixelExposure"], {"min": 18.0, "max": 19.0})
+        self.assertEqual(metadata["visualDensityThresholdPeoplePerKm2"], 0.0)
+        self.assertEqual(metadata["visualPixelExposureThreshold"], {"field": "pixel_exposure", "minExclusive": 0.0})
+        self.assertEqual(metadata["displayQuantiles"], {"field": "log10_pixel_exposure", "lower": 0.02, "upper": 0.98})
+        self.assertAlmostEqual(
+            metadata["displayRangesBySeasonYear"]["DJF"]["2024"]["log10PixelExposure"]["p02"],
+            19.02,
+        )
+        self.assertAlmostEqual(
+            metadata["displayRangesBySeasonYear"]["DJF"]["2024"]["log10PixelExposure"]["p98"],
+            19.98,
+        )
         self.assertGreater(tile_count, 0)
         self.assertGreater(first_tile_size, 0)
 

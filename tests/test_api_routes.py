@@ -8,11 +8,14 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.routing import serialize_response
 
 from app.main import (
     FRONTEND_ALLOWED_ORIGINS,
     FRONTEND_DEV_ORIGIN_REGEX,
+    MAP_GRID_DATA_CACHE_CONTROL,
+    MAP_METADATA_CACHE_CONTROL,
     PRODUCTION_FRONTEND_ORIGIN,
     app,
     get_dashboard_summary,
@@ -29,7 +32,7 @@ from app.main import (
     get_root,
     parse_allowed_origins,
 )
-from app.grid_map import NO2_GRID_ROOT, clear_no2_grid_cache
+from app.grid_map import clear_no2_grid_cache
 from app.map_tiles import clear_map_tile_cache
 from app.schemas import DatasetAdaptedResponse
 
@@ -79,6 +82,11 @@ class ApiRouteTests(unittest.TestCase):
             parse_allowed_origins("https://example.com, http://localhost:3000/"),
             ["https://example.com", "http://localhost:3000"],
         )
+
+    def test_gzip_middleware_is_enabled_for_large_responses(self):
+        gzip_middleware = next(middleware for middleware in app.user_middleware if middleware.cls is GZipMiddleware)
+
+        self.assertEqual(gzip_middleware.kwargs["minimum_size"], 1000)
 
     def test_dataset_adapted_preflight_allows_production_frontend_origin(self):
         response = request_app(
@@ -135,6 +143,11 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(body["tileUrlTemplate"], "/api/map/no2/tiles/{season}/{year}/{z}/{x}/{y}.mvt")
         self.assertEqual(body["units"]["log10PixelExposure"], "log10(molec cm-2 people)")
         self.assertEqual(body["bounds"], [-1.0, 4.0, 1.0, 6.0])
+        self.assertEqual(body["visualDensityThresholdPeoplePerKm2"], 0.0)
+        self.assertEqual(body["visualPixelExposureThreshold"], {"field": "pixel_exposure", "minExclusive": 0.0})
+        self.assertEqual(body["displayQuantiles"], {"field": "log10_pixel_exposure", "lower": 0.02, "upper": 0.98})
+        self.assertEqual(body["displayRangesBySeasonYear"]["Annual"]["2024"]["log10PixelExposure"]["p02"], 18.1)
+        self.assertEqual(body["featureCounts"], {"Annual:2024": 2})
 
     def test_map_metadata_route_omits_null_optional_season_year_definition(self):
         with patched_map_tile_cache() as root:
@@ -156,6 +169,17 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.body, b"")
 
+    def test_map_metadata_http_response_is_cacheable(self):
+        with patched_map_tile_cache() as root:
+            metadata_path = root / "metadata.json"
+            metadata_path.write_text(json.dumps(sample_map_metadata()), encoding="utf-8")
+            clear_map_tile_cache()
+
+            response = request_app("GET", "/api/map/no2/metadata", {})
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["headers"]["cache-control"], MAP_METADATA_CACHE_CONTROL)
+
     def test_map_tile_endpoint_returns_mvt_content_type_for_cached_tile(self):
         with patched_map_tile_cache() as root:
             tile_path = root / "Annual" / "2024" / "4" / "8" / "7.mvt"
@@ -167,6 +191,12 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.media_type, "application/vnd.mapbox-vector-tile")
         self.assertEqual(response.headers["cache-control"], "public, max-age=86400, immutable")
         self.assertEqual(response.body, b"mvt")
+
+    def test_repository_djf_2025_tile_route_returns_non_empty_mvt_bytes(self):
+        response = get_map_no2_tile("DJF", 2025, 4, 7, 7)
+
+        self.assertEqual(response.media_type, "application/vnd.mapbox-vector-tile")
+        self.assertGreater(len(response.body), 0)
 
     def test_map_tile_endpoint_returns_no_content_for_valid_missing_tile(self):
         with patched_map_tile_cache():
@@ -196,6 +226,13 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(body["dataUrlTemplate"], "/api/map/no2/grid/{season}/{year}.json")
         self.assertEqual(body["valueField"], "log10_pixel_exposure")
         self.assertEqual(body["units"]["pixelExposure"], "molec cm-2 people")
+        self.assertEqual(body["displayLog10PixelExposure"], {"min": 18.1, "max": 18.9, "p02": 18.1, "p98": 18.9})
+        self.assertEqual(body["displayRangesBySeasonYear"]["Annual"]["2024"]["log10PixelExposure"]["p98"], 18.9)
+        self.assertEqual(body["displayQuantiles"], {"field": "log10_pixel_exposure", "lower": 0.02, "upper": 0.98})
+        self.assertEqual(body["visualDensityThresholdPeoplePerKm2"], 0.0)
+        self.assertEqual(body["visualPixelExposureMin"], 0.0)
+        self.assertEqual(body["visualPixelExposureThreshold"], {"field": "pixel_exposure", "minExclusive": 0.0})
+        self.assertEqual(body["featureCounts"], {"Annual:2024": 2})
 
     def test_map_grid_metadata_route_omits_null_optional_season_year_definition(self):
         with patched_no2_grid_cache() as root:
@@ -219,16 +256,33 @@ class ApiRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.body, b"")
 
-    def test_repository_grid_cache_includes_production_2024_subset(self):
+    def test_map_grid_http_responses_are_cacheable(self):
+        with patched_no2_grid_cache() as root:
+            metadata_path = root / "metadata.json"
+            grid_path = root / "Annual" / "2024.json"
+            grid_path.parent.mkdir(parents=True, exist_ok=True)
+            metadata_path.write_text(json.dumps(sample_grid_metadata()), encoding="utf-8")
+            grid_path.write_text(json.dumps(sample_grid_geojson()), encoding="utf-8")
+            clear_no2_grid_cache()
+
+            metadata_response = request_app("GET", "/api/map/no2/grid/metadata", {})
+            grid_response = request_app("GET", "/api/map/no2/grid/Annual/2024.json", {})
+
+        self.assertEqual(metadata_response["status"], 200)
+        self.assertEqual(metadata_response["headers"]["cache-control"], MAP_METADATA_CACHE_CONTROL)
+        self.assertEqual(grid_response["status"], 200)
+        self.assertEqual(grid_response["headers"]["cache-control"], MAP_GRID_DATA_CACHE_CONTROL)
+
+    def test_repository_grid_cache_exposes_generated_metadata(self):
         clear_no2_grid_cache()
 
         body = get_map_no2_grid_metadata()
 
-        self.assertEqual(body["availableYears"], [2024])
+        self.assertEqual(body["availableYears"], [2024, 2025])
         self.assertEqual(body["availableSeasons"], ["Annual", "DJF", "JJA"])
-        self.assertEqual(body["featureCounts"], {"Annual:2024": 15228, "DJF:2024": 15228, "JJA:2024": 15228})
-        for season in ("Annual", "DJF", "JJA"):
-            self.assertTrue((NO2_GRID_ROOT / season / "2024.json").exists())
+        self.assertIn("2025", body["rangesBySeasonYear"]["Annual"])
+        self.assertIn("2025", body["displayRangesBySeasonYear"]["DJF"])
+        self.assertGreater(body["featureCounts"]["JJA:2025"], 0)
 
     def test_map_grid_endpoint_returns_cached_geojson(self):
         with patched_no2_grid_cache() as root:
@@ -332,6 +386,22 @@ def sample_map_metadata() -> dict:
         "populationCount": {"min": 1000, "max": 5000},
         "pixelExposure": {"min": 1.0e18, "max": 1.0e19},
         "log10PixelExposure": {"min": 18.0, "max": 19.0},
+        "displayLog10PixelExposure": {"min": 18.1, "max": 18.9, "p02": 18.1, "p98": 18.9},
+        "displayRangesBySeasonYear": {
+            "Annual": {
+                "2024": {
+                    "log10PixelExposure": {"min": 18.1, "max": 18.9, "p02": 18.1, "p98": 18.9},
+                }
+            }
+        },
+        "displayQuantiles": {"field": "log10_pixel_exposure", "lower": 0.02, "upper": 0.98},
+        "visualDensityThresholdPeoplePerKm2": 0.0,
+        "visualPixelExposureMin": 0.0,
+        "visualPixelExposureThreshold": {
+            "field": "pixel_exposure",
+            "minExclusive": 0.0,
+        },
+        "featureCounts": {"Annual:2024": 2},
         "units": {
             "no2Column": "molec cm-2",
             "populationCount": "people",
@@ -355,6 +425,22 @@ def sample_grid_metadata() -> dict:
         "populationCount": {"min": 1000, "max": 5000},
         "pixelExposure": {"min": 1.0e18, "max": 1.0e19},
         "log10PixelExposure": {"min": 18.0, "max": 19.0},
+        "displayLog10PixelExposure": {"min": 18.1, "max": 18.9, "p02": 18.1, "p98": 18.9},
+        "displayRangesBySeasonYear": {
+            "Annual": {
+                "2024": {
+                    "log10PixelExposure": {"min": 18.1, "max": 18.9, "p02": 18.1, "p98": 18.9},
+                }
+            }
+        },
+        "displayQuantiles": {"field": "log10_pixel_exposure", "lower": 0.02, "upper": 0.98},
+        "visualDensityThresholdPeoplePerKm2": 0.0,
+        "visualPixelExposureMin": 0.0,
+        "visualPixelExposureThreshold": {
+            "field": "pixel_exposure",
+            "minExclusive": 0.0,
+        },
+        "featureCounts": {"Annual:2024": 2},
         "units": {
             "no2Column": "molec cm-2",
             "populationCount": "people",

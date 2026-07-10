@@ -7,7 +7,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -22,7 +22,10 @@ from scripts.build_raw_dataset import (  # noqa: E402
     DEFAULT_TILE_MIN_ZOOM,
     SEASONS,
     build_raw_dataset,
+    normalize_years,
 )
+from scripts.build_grid_map_cache import build_grid_map_cache  # noqa: E402
+from scripts.build_map_tiles_from_grid_cache import build_map_tiles_from_grid_cache  # noqa: E402
 
 DATASET_FILENAMES = (
     "country_pwe.json",
@@ -41,14 +44,18 @@ def generate_dataset(
     country_polygons: Path,
     backend_cache_dir: Path = DEFAULT_OUT_DIR,
     frontend_web_data_dir: Path | None = DEFAULT_FRONTEND_WEB_DATA_DIR,
+    years: Iterable[int] | None = None,
     tile_min_zoom: int = DEFAULT_TILE_MIN_ZOOM,
     tile_max_zoom: int = DEFAULT_TILE_MAX_ZOOM,
     build_map_tiles: bool = True,
     clear_grid_map_cache: bool = True,
+    build_grid_derived_map_tiles: bool = True,
 ) -> dict[str, Any]:
     if tile_min_zoom > tile_max_zoom:
         raise ValueError("tile_min_zoom must be less than or equal to tile_max_zoom")
 
+    selected_years = normalize_years(years)
+    uses_grid_derived_tiles = build_map_tiles and build_grid_derived_map_tiles
     with tempfile.TemporaryDirectory(prefix="exposure-dataset-") as temp_dir:
         staging_dir = Path(temp_dir) / "dataset_cache"
         build_raw_dataset(
@@ -57,17 +64,35 @@ def generate_dataset(
             city_polygons=city_polygons,
             country_polygons=country_polygons,
             out_dir=staging_dir,
+            years=selected_years,
             tile_min_zoom=tile_min_zoom,
             tile_max_zoom=tile_max_zoom,
-            build_map_tiles=build_map_tiles,
+            build_map_tiles=build_map_tiles and not build_grid_derived_map_tiles,
         )
+        if uses_grid_derived_tiles:
+            grid_root = staging_dir / "map_grid" / "no2"
+            build_grid_map_cache(
+                no2_dir=no2_dir,
+                population_tif=population_tif,
+                boundary_geojson=country_polygons,
+                out_root=grid_root,
+                years=selected_years,
+                min_population=0.0,
+            )
+            build_map_tiles_from_grid_cache(
+                grid_root=grid_root,
+                out_root=staging_dir / "map_tiles" / "no2",
+                tile_min_zoom=tile_min_zoom,
+                tile_max_zoom=tile_max_zoom,
+            )
         validation = validate_dataset_cache(staging_dir, require_map_tiles=build_map_tiles)
         publish_dataset_cache(
             source_dir=staging_dir,
             backend_cache_dir=backend_cache_dir,
             frontend_web_data_dir=frontend_web_data_dir,
             publish_map_tiles=build_map_tiles,
-            clear_grid_map_cache=clear_grid_map_cache,
+            clear_grid_map_cache=clear_grid_map_cache and not uses_grid_derived_tiles,
+            publish_grid_map_cache=uses_grid_derived_tiles,
         )
 
     clear_dataset_cache()
@@ -79,7 +104,9 @@ def generate_dataset(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "backend_cache_dir": str(backend_cache_dir),
         "frontend_web_data_dir": str(frontend_web_data_dir) if frontend_web_data_dir is not None else None,
+        "requested_years": selected_years,
         "map_tiles": build_map_tiles,
+        "map_tiles_source": "map_grid_cache" if uses_grid_derived_tiles else "raw_city_pixels",
         "validation": validation,
     }
 
@@ -161,6 +188,7 @@ def publish_dataset_cache(
     frontend_web_data_dir: Path | None = DEFAULT_FRONTEND_WEB_DATA_DIR,
     publish_map_tiles: bool = True,
     clear_grid_map_cache: bool = True,
+    publish_grid_map_cache: bool = False,
 ) -> None:
     backend_cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -169,6 +197,8 @@ def publish_dataset_cache(
 
     if publish_map_tiles:
         publish_tree(source_dir / "map_tiles" / "no2", backend_cache_dir / "map_tiles" / "no2")
+    if publish_grid_map_cache:
+        publish_tree(source_dir / "map_grid" / "no2", backend_cache_dir / "map_grid" / "no2")
     clear_stale_map_cache_files(backend_cache_dir, clear_grid_map_cache=clear_grid_map_cache)
 
     if frontend_web_data_dir is not None:
@@ -183,10 +213,16 @@ def clear_stale_map_cache_files(cache_dir: Path, clear_grid_map_cache: bool) -> 
         cache_dir / "map_tiles" / ".no2.publish-tmp",
         cache_dir / "map_tiles" / ".no2.old",
     ):
-        remove_path(path)
+        remove_path(path, ignore_errors=True)
+
+    map_tiles_dir = cache_dir / "map_tiles"
+    if map_tiles_dir.exists():
+        for pattern in (".no2.publish-tmp-*", ".no2.old-*"):
+            for path in map_tiles_dir.glob(pattern):
+                remove_path(path, ignore_errors=True)
 
     if clear_grid_map_cache:
-        remove_path(cache_dir / "map_grid" / "no2")
+        remove_path(cache_dir / "map_grid" / "no2", ignore_errors=True)
 
 
 def atomic_copy_file(source: Path, target: Path) -> None:
@@ -204,25 +240,39 @@ def publish_tree(source: Path, target: Path) -> None:
 
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
-    temp_target = parent / f".{target.name}.publish-tmp"
-    old_target = parent / f".{target.name}.old"
-    remove_path(temp_target)
-    remove_path(old_target)
+    temp_target = available_sibling_path(parent / f".{target.name}.publish-tmp")
+    old_target = available_sibling_path(parent / f".{target.name}.old")
     shutil.copytree(source, temp_target)
 
     if target.exists():
         target.rename(old_target)
     temp_target.rename(target)
-    remove_path(old_target)
+    remove_path(old_target, ignore_errors=True)
 
 
-def remove_path(path: Path) -> None:
+def available_sibling_path(path: Path) -> Path:
+    if not path.exists():
+        return path
+
+    for index in range(1, 1000):
+        candidate = path.with_name(f"{path.name}-{index}")
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"No available sibling path found for {path}")
+
+
+def remove_path(path: Path, ignore_errors: bool = False) -> None:
     if not path.exists():
         return
-    if path.is_dir():
-        shutil.rmtree(path)
-    else:
-        path.unlink()
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except OSError:
+        if ignore_errors:
+            return
+        raise
 
 
 def load_json(path: Path) -> Any:
@@ -255,9 +305,15 @@ def main() -> None:
     parser.add_argument("--backend-cache-dir", default=DEFAULT_OUT_DIR, type=Path, help="Backend dataset_cache directory.")
     parser.add_argument("--frontend-web-data-dir", default=DEFAULT_FRONTEND_WEB_DATA_DIR, type=Path, help="Frontend src/data/web_data directory.")
     parser.add_argument("--skip-frontend-sync", action="store_true", help="Do not copy generated JSON fallback files to the frontend.")
+    parser.add_argument("--years", nargs="+", type=int, help="Output years to generate, e.g. --years 2020 2021 2022 2023 2024 2025.")
     parser.add_argument("--tile-min-zoom", default=DEFAULT_TILE_MIN_ZOOM, type=int, help="Minimum vector tile zoom to precompute.")
     parser.add_argument("--tile-max-zoom", default=DEFAULT_TILE_MAX_ZOOM, type=int, help="Maximum vector tile zoom to precompute.")
     parser.add_argument("--skip-map-tiles", action="store_true", help="Only rebuild JSON summary files; do not write MVT map tiles.")
+    parser.add_argument(
+        "--legacy-raw-map-tiles",
+        action="store_true",
+        help="Build MVT tiles from raw city/country pixel accumulators instead of the full map_grid/no2 cache.",
+    )
     parser.add_argument("--keep-grid-map-cache", action="store_true", help="Keep the legacy grid JSON cache instead of clearing it after tile publish.")
     parser.add_argument("--report-file", type=Path, help="Optional path to write the generation report JSON.")
     args = parser.parse_args()
@@ -269,10 +325,12 @@ def main() -> None:
         country_polygons=args.country_polygons,
         backend_cache_dir=args.backend_cache_dir,
         frontend_web_data_dir=None if args.skip_frontend_sync else args.frontend_web_data_dir,
+        years=args.years,
         tile_min_zoom=args.tile_min_zoom,
         tile_max_zoom=args.tile_max_zoom,
         build_map_tiles=not args.skip_map_tiles,
-        clear_grid_map_cache=not args.keep_grid_map_cache,
+        clear_grid_map_cache=args.legacy_raw_map_tiles and not args.keep_grid_map_cache,
+        build_grid_derived_map_tiles=not args.legacy_raw_map_tiles,
     )
     report_json = json.dumps(report, indent=2, sort_keys=True)
     if args.report_file:

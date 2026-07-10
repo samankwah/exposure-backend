@@ -14,7 +14,8 @@ DEFAULT_GRID_ROOT = BACKEND_ROOT / "app" / "dataset_cache" / "map_grid" / "no2"
 DEFAULT_OUT_ROOT = BACKEND_ROOT / "app" / "dataset_cache" / "map_tiles" / "no2"
 DEFAULT_TILE_MIN_ZOOM = 4
 DEFAULT_TILE_MAX_ZOOM = 8
-DEFAULT_DENSITY_THRESHOLD = 50.0
+DEFAULT_DENSITY_THRESHOLD = 0.0
+DISPLAY_QUANTILES = (0.02, 0.98)
 SEASONS = ("Annual", "DJF", "JJA")
 MAP_TILE_LAYER_NAME = "no2_pixels"
 MAP_TILE_VALUE_FIELD = "log10_pixel_exposure"
@@ -93,7 +94,7 @@ def build_map_tiles_from_grid_cache(
         )
 
     if accumulator.total_features == 0:
-        raise ValueError("No grid features met the density threshold for vector tile generation")
+        raise ValueError("No grid features met the positive exposure criteria for vector tile generation")
 
     metadata = accumulator.to_metadata(
         tile_min_zoom=tile_min_zoom,
@@ -296,6 +297,10 @@ class MetadataAccumulator:
         self.bounds: list[float | None] = [None, None, None, None]
         self.ranges: dict[str, list[float | None]] = {key: [None, None] for key in RANGE_FIELDS}
         self.ranges_by_group: dict[str, dict[str, list[float | None]]] = defaultdict(empty_range_fields)
+        self.display_values: list[float] = []
+        self.display_values_by_group: dict[str, list[float]] = defaultdict(list)
+        self.display_ranges_by_group: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
+        self.display_range: dict[str, float] | None = None
         self.total_features = 0
 
     def add(self, row: Mapping[str, Any]) -> None:
@@ -328,6 +333,11 @@ class MetadataAccumulator:
                 min_defined(self.ranges_by_group[group_key][metadata_key][0], value),
                 max_defined(self.ranges_by_group[group_key][metadata_key][1], value),
             ]
+
+        log_exposure = as_finite_float(properties.get("log10_pixel_exposure"))
+        if log_exposure is not None:
+            self.display_values.append(log_exposure)
+            self.display_values_by_group[group_key].append(log_exposure)
 
     def add_metadata(self, metadata: Mapping[str, Any]) -> None:
         self.available_years.update(int(year) for year in metadata.get("availableYears", []) if isinstance(year, int))
@@ -384,6 +394,35 @@ class MetadataAccumulator:
                             max_defined(self.ranges_by_group[group_key][metadata_key][1], max_value),
                         ]
 
+        display_log_range = metadata.get("displayLog10PixelExposure")
+        if isinstance(display_log_range, Mapping):
+            min_value = as_finite_float(display_log_range.get("min"))
+            max_value = as_finite_float(display_log_range.get("max"))
+            if min_value is not None and max_value is not None:
+                self.display_range = {"min": min_value, "max": max_value, "p02": min_value, "p98": max_value}
+
+        display_ranges_by_season_year = metadata.get("displayRangesBySeasonYear")
+        if isinstance(display_ranges_by_season_year, Mapping):
+            for season, years in display_ranges_by_season_year.items():
+                if not isinstance(season, str) or not isinstance(years, Mapping):
+                    continue
+                for year, ranges in years.items():
+                    if not isinstance(year, str) or not isinstance(ranges, Mapping):
+                        continue
+                    log_range = ranges.get("log10PixelExposure")
+                    if not isinstance(log_range, Mapping):
+                        continue
+                    min_value = as_finite_float(log_range.get("min"))
+                    max_value = as_finite_float(log_range.get("max"))
+                    if min_value is None or max_value is None:
+                        continue
+                    self.display_ranges_by_group[f"{season}:{year}"]["log10PixelExposure"] = {
+                        "min": min_value,
+                        "max": max_value,
+                        "p02": min_value,
+                        "p98": max_value,
+                    }
+
     def to_metadata(
         self,
         *,
@@ -407,6 +446,16 @@ class MetadataAccumulator:
             "pixelExposure": require_range(self.ranges["pixelExposure"], "pixelExposure"),
             "log10PixelExposure": require_range(self.ranges["log10PixelExposure"], "log10PixelExposure"),
             "rangesBySeasonYear": ranges_by_season_year_to_metadata(self.ranges_by_group),
+            "displayLog10PixelExposure": self.combined_display_range(),
+            "displayRangesBySeasonYear": display_ranges_by_season_year_to_metadata(
+                self.display_values_by_group,
+                self.display_ranges_by_group,
+            ),
+            "displayQuantiles": {
+                "field": "log10_pixel_exposure",
+                "lower": DISPLAY_QUANTILES[0],
+                "upper": DISPLAY_QUANTILES[1],
+            },
             "units": {
                 "no2Column": "molec cm-2",
                 "populationCount": "people",
@@ -416,6 +465,12 @@ class MetadataAccumulator:
             },
             "generatedAt": datetime.now(timezone.utc).isoformat(),
             "urbanThresholdPeoplePerKm2": density_threshold,
+            "visualDensityThresholdPeoplePerKm2": density_threshold,
+            "visualPixelExposureMin": 0.0,
+            "visualPixelExposureThreshold": {
+                "field": "pixel_exposure",
+                "minExclusive": 0.0,
+            },
             "source": "map_grid_cache",
             "sourceGridRoot": str(source_grid_root),
             "featureCounts": dict(sorted(self.feature_counts.items())),
@@ -438,6 +493,13 @@ class MetadataAccumulator:
             metadata["seasonYearDefinition"] = source_grid_metadata["seasonYearDefinition"]
         return metadata
 
+    def combined_display_range(self) -> dict[str, float]:
+        if self.display_values:
+            return quantile_range_from_values(self.display_values, *DISPLAY_QUANTILES)
+        if self.display_range is not None:
+            return self.display_range
+        raise ValueError("No finite display values are available for log10PixelExposure")
+
 
 def empty_range_fields() -> dict[str, list[float | None]]:
     return {key: [None, None] for key in RANGE_FIELDS}
@@ -457,6 +519,48 @@ def ranges_by_season_year_to_metadata(
             if values[0] is not None and values[1] is not None
         }
     return output
+
+
+def display_ranges_by_season_year_to_metadata(
+    values_by_group: Mapping[str, list[float]],
+    existing_ranges_by_group: Mapping[str, Mapping[str, dict[str, float]]],
+) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+    output: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    group_keys = sorted(set(values_by_group) | set(existing_ranges_by_group))
+    for group_key in group_keys:
+        season, _, year = group_key.partition(":")
+        if not season or not year:
+            continue
+        values = values_by_group.get(group_key) or []
+        if values:
+            display_range = quantile_range_from_values(values, *DISPLAY_QUANTILES)
+        else:
+            existing_range = existing_ranges_by_group.get(group_key, {}).get("log10PixelExposure")
+            if not existing_range:
+                continue
+            display_range = dict(existing_range)
+        output.setdefault(season, {})[year] = {"log10PixelExposure": display_range}
+    return output
+
+
+def quantile_range_from_values(values: Iterable[float], lower_quantile: float, upper_quantile: float) -> dict[str, float]:
+    sorted_values = sorted(value for value in values if math.isfinite(float(value)))
+    if not sorted_values:
+        raise ValueError("No finite values are available for display quantiles")
+    lower = quantile(sorted_values, lower_quantile)
+    upper = quantile(sorted_values, upper_quantile)
+    return {"min": lower, "max": upper, "p02": lower, "p98": upper}
+
+
+def quantile(sorted_values: list[float], percentile: float) -> float:
+    clamped = min(1.0, max(0.0, percentile))
+    position = (len(sorted_values) - 1) * clamped
+    lower_index = math.floor(position)
+    upper_index = math.ceil(position)
+    lower_value = sorted_values[lower_index]
+    upper_value = sorted_values[upper_index]
+    ratio = position - lower_index
+    return float(lower_value + (upper_value - lower_value) * ratio)
 
 
 def as_finite_float(value: Any) -> float | None:

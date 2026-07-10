@@ -32,29 +32,34 @@ Backend deployments must set:
 FRONTEND_ALLOWED_ORIGINS=https://no2exposure.netlify.app,http://localhost:3000,http://127.0.0.1:3000
 ```
 
-The backend image or serverless artifact must also include a NO2 map cache under `app/dataset_cache/map_grid/no2`. At minimum, publish:
+The backend image or serverless artifact must include the primary NO2 vector tile cache under `app/dataset_cache/map_tiles/no2`. At minimum, publish:
 
 ```text
-app/dataset_cache/map_grid/no2/metadata.json
-app/dataset_cache/map_grid/no2/Annual/2024.json
-app/dataset_cache/map_grid/no2/DJF/2024.json
-app/dataset_cache/map_grid/no2/JJA/2024.json
+app/dataset_cache/map_tiles/no2/metadata.json
+app/dataset_cache/map_tiles/no2/Annual/
+app/dataset_cache/map_tiles/no2/DJF/
+app/dataset_cache/map_tiles/no2/JJA/
 ```
 
-Build the grid cache from raw inputs with:
+Build the primary cache from raw inputs with:
 
 ```bash
-python scripts/build_grid_map_cache.py \
+python scripts/generate_dataset.py \
   --no2-dir /path/to/haq-monthly-nc4 \
   --population-tif /path/to/gpw-v4-population-count_2020.tif \
-  --years 2024
+  --city-polygons /tmp/west_africa_city_polygons.geojson \
+  --country-polygons ../exposure-frontend/src/data/westAfricaBoundary.json \
+  --years 2020 2021 2022 2023 2024 2025
 ```
+
+The production rebuild path first writes the GeoJSON grid cache under `app/dataset_cache/map_grid/no2`, then derives MVT tiles from that same grid. Publish the grid cache with the tile cache so metadata, fallback GeoJSON, and MVT geometry stay aligned.
 
 After deployment, verify:
 
 ```bash
 curl -i -H "Origin: https://no2exposure.netlify.app" https://exposure-backend-eta.vercel.app/api/dataset/adapted
-curl -i https://exposure-backend-eta.vercel.app/api/map/no2/grid/metadata
+curl -i https://exposure-backend-eta.vercel.app/api/map/no2/metadata
+curl -i https://exposure-backend-eta.vercel.app/api/map/no2/tiles/DJF/2025/4/7/7.mvt
 ```
 
 ## AWS Target

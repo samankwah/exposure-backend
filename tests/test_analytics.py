@@ -40,13 +40,17 @@ class AnalyticsTests(unittest.TestCase):
         liberia = next(row for row in country_rows("Annual") if row["country"] == "Liberia")
         lagos = next(row for row in city_rows("Annual") if row["name"] == "Lagos")
         bouake = next(row for row in city_rows("Annual") if row["name"] == "Bouak\u00e9")
+        city_npwei_values = [row["npwei"] for row in city_rows("Annual")]
 
         self.assertEqual(nigeria["npwei"], 100)
         self.assertEqual(nigeria["riskLabel"], "Very High")
         self.assertEqual(liberia["npwei"], 0)
         self.assertEqual(lagos["npwei"], 100)
         self.assertEqual(lagos["riskLabel"], "Very High")
-        self.assertEqual(bouake["npwei"], 0)
+        self.assertGreater(bouake["npwei"], 0)
+        self.assertLess(bouake["npwei"], lagos["npwei"])
+        self.assertEqual(min(city_npwei_values), 0)
+        self.assertEqual(max(city_npwei_values), 100)
 
     def test_risk_labels_are_canonical_and_legacy_aliases_are_accepted(self):
         self.assertEqual(get_risk_tier(19)["label"], "Minimal")

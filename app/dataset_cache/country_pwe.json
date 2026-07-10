@@ -1,107 +1,182 @@
 {
-  "Senegal": {
-    "DJF": 1337519917982168.5,
-    "JJA": 1284369063158675.2,
-    "Annual": 1249848662312960.5,
-    "urban_population_millions": 12.21,
-    "total_population_millions": null
-  },
-  "Mali": {
-    "DJF": 1273065153661897.5,
-    "JJA": 1192670523128818.0,
-    "Annual": 1292403989384339.0,
-    "urban_population_millions": 14.1,
-    "total_population_millions": null
-  },
-  "Mauritania": {
-    "DJF": 850816018951413.8,
-    "JJA": 929880440846297.1,
-    "Annual": 904931971838329.8,
-    "urban_population_millions": 2.2,
-    "total_population_millions": null
-  },
   "Benin": {
-    "DJF": 1720087611134182.5,
-    "JJA": 876955591872622.2,
-    "Annual": 1189664451178968.0,
-    "urban_population_millions": 10.72,
-    "total_population_millions": null
-  },
-  "Niger": {
-    "DJF": 720122732708826.5,
-    "JJA": 1301368672627651.2,
-    "Annual": 981891690935373.9,
-    "urban_population_millions": 18.0,
-    "total_population_millions": null
-  },
-  "Nigeria": {
-    "DJF": 2096266795965917.0,
-    "JJA": 1259984177497083.8,
-    "Annual": 1586079109158747.2,
-    "urban_population_millions": 210.61,
-    "total_population_millions": null
-  },
-  "Togo": {
-    "DJF": 1846374567349917.8,
-    "JJA": 821721137794993.4,
-    "Annual": 1182761733448595.0,
-    "urban_population_millions": 8.78,
-    "total_population_millions": null
-  },
-  "Ghana": {
-    "DJF": 1822532779743224.5,
-    "JJA": 826423577072400.9,
-    "Annual": 1186037108959672.5,
-    "urban_population_millions": 30.18,
-    "total_population_millions": null
-  },
-  "C\u00f4te d'Ivoire": {
-    "DJF": 1430075883302688.0,
-    "JJA": 856453418622454.4,
-    "Annual": 1093421003830044.4,
-    "urban_population_millions": 22.23,
-    "total_population_millions": null
-  },
-  "Guinea": {
-    "DJF": 1683978863450863.8,
-    "JJA": 796350128483749.5,
-    "Annual": 1165076100268126.8,
-    "urban_population_millions": 8.07,
-    "total_population_millions": null
-  },
-  "Guinea-Bissau": {
-    "DJF": 1328424812923379.8,
-    "JJA": 745515808078675.0,
-    "Annual": 974744454746980.6,
-    "urban_population_millions": 1.19,
-    "total_population_millions": null
-  },
-  "Liberia": {
-    "DJF": 1041038499368987.5,
-    "JJA": 644071229466275.5,
-    "Annual": 824550166909557.9,
-    "urban_population_millions": 2.83,
-    "total_population_millions": null
-  },
-  "Sierra Leone": {
-    "DJF": 1364500010220338.5,
-    "JJA": 691974008183970.9,
-    "Annual": 1039329735320550.1,
-    "urban_population_millions": 4.86,
-    "total_population_millions": null
+    "DJF": 1697512752625067.2,
+    "JJA": 873568914223759.6,
+    "Annual": 1177154891038057.0,
+    "urban_population_millions": 11.182785599559784,
+    "total_population_millions": 13.085761903482092,
+    "coverage_fraction_mean": 0.9986185284318109,
+    "number_obs_mean": 70.30694418842957,
+    "Annual_npwei": 47,
+    "DJF_npwei": 70,
+    "JJA_npwei": 39
   },
   "Burkina Faso": {
-    "DJF": 1075919972913563.0,
-    "JJA": 1037840589618129.4,
-    "Annual": 1088633877463672.6,
-    "urban_population_millions": 19.29,
-    "total_population_millions": null
+    "DJF": 1099439231834814.0,
+    "JJA": 1043494935178555.4,
+    "Annual": 1120636612625365.2,
+    "urban_population_millions": 19.06285390606308,
+    "total_population_millions": 22.825490659924565,
+    "coverage_fraction_mean": 0.9999806966458361,
+    "number_obs_mean": 82.72184804931268,
+    "Annual_npwei": 40,
+    "DJF_npwei": 28,
+    "JJA_npwei": 64
+  },
+  "Cote d'Ivoire": {
+    "DJF": 1477880397717238.0,
+    "JJA": 844510615555086.4,
+    "Annual": 1099534260899265.2,
+    "urban_population_millions": 21.194714409889222,
+    "total_population_millions": 25.601819133403225,
+    "coverage_fraction_mean": 0.9882818652105365,
+    "number_obs_mean": 56.28794020987065,
+    "Annual_npwei": 37,
+    "DJF_npwei": 55,
+    "JJA_npwei": 35
   },
   "Gambia": {
-    "DJF": 1409970769387369.5,
-    "JJA": 958899570862727.4,
-    "Annual": 1160358891135202.0,
-    "urban_population_millions": 2.4,
-    "total_population_millions": null
+    "DJF": 1414918326271381.0,
+    "JJA": 950817134381666.6,
+    "Annual": 1169294843688301.5,
+    "urban_population_millions": 2.155074700325012,
+    "total_population_millions": 2.1914809621403553,
+    "coverage_fraction_mean": 1.0,
+    "number_obs_mean": 82.58965169918467,
+    "Annual_npwei": 46,
+    "DJF_npwei": 50,
+    "JJA_npwei": 50
+  },
+  "Ghana": {
+    "DJF": 1884115592236345.8,
+    "JJA": 817239164243887.1,
+    "Annual": 1198265218827972.8,
+    "urban_population_millions": 30.617485665649415,
+    "total_population_millions": 32.70013953940596,
+    "coverage_fraction_mean": 0.9913816153366378,
+    "number_obs_mean": 61.88255716656722,
+    "Annual_npwei": 50,
+    "DJF_npwei": 83,
+    "JJA_npwei": 31
+  },
+  "Guinea": {
+    "DJF": 1694827972146191.8,
+    "JJA": 759725866029777.1,
+    "Annual": 1158762350338061.2,
+    "urban_population_millions": 8.183073697559356,
+    "total_population_millions": 12.38285419625079,
+    "coverage_fraction_mean": 0.9971525456273639,
+    "number_obs_mean": 68.59713534348963,
+    "Annual_npwei": 45,
+    "DJF_npwei": 70,
+    "JJA_npwei": 23
+  },
+  "Guinea-Bissau": {
+    "DJF": 1411552284867409.2,
+    "JJA": 757282008812312.6,
+    "Annual": 1008526995305020.9,
+    "urban_population_millions": 0.9481429593276978,
+    "total_population_millions": 1.751036389493261,
+    "coverage_fraction_mean": 1.0,
+    "number_obs_mean": 75.61534431852121,
+    "Annual_npwei": 26,
+    "DJF_npwei": 50,
+    "JJA_npwei": 23
+  },
+  "Liberia": {
+    "DJF": 1013673959133482.4,
+    "JJA": 599347429577042.5,
+    "Annual": 798825921010665.9,
+    "urban_population_millions": 2.814670579437256,
+    "total_population_millions": 4.3483613539838055,
+    "coverage_fraction_mean": 0.9872279470105383,
+    "number_obs_mean": 44.594596536970634,
+    "Annual_npwei": 0,
+    "DJF_npwei": 22,
+    "JJA_npwei": 0
+  },
+  "Mali": {
+    "DJF": 1118035822980741.0,
+    "JJA": 1165389686680175.5,
+    "Annual": 1193106575411153.0,
+    "urban_population_millions": 14.347939014648437,
+    "total_population_millions": 23.330524506288846,
+    "coverage_fraction_mean": 1.0,
+    "number_obs_mean": 93.49114417481124,
+    "Annual_npwei": 49,
+    "DJF_npwei": 30,
+    "JJA_npwei": 81
+  },
+  "Mauritania": {
+    "DJF": 717555996305291.1,
+    "JJA": 973596792817789.8,
+    "Annual": 855027512736498.6,
+    "urban_population_millions": 2.3765453974113466,
+    "total_population_millions": 4.37531819875498,
+    "coverage_fraction_mean": 1.0,
+    "number_obs_mean": 96.62878396005097,
+    "Annual_npwei": 7,
+    "DJF_npwei": 2,
+    "JJA_npwei": 54
+  },
+  "Niger": {
+    "DJF": 696025049006691.9,
+    "JJA": 1279981973235869.0,
+    "Annual": 960240589597213.2,
+    "urban_population_millions": 18.13979030970001,
+    "total_population_millions": 23.949594601164495,
+    "coverage_fraction_mean": 1.0,
+    "number_obs_mean": 100.46110083387816,
+    "Annual_npwei": 20,
+    "DJF_npwei": 0,
+    "JJA_npwei": 98
+  },
+  "Nigeria": {
+    "DJF": 2123679786933089.2,
+    "JJA": 1270540250450370.2,
+    "Annual": 1601278510041423.0,
+    "urban_population_millions": 210.67236269155504,
+    "total_population_millions": 214.8578489573272,
+    "coverage_fraction_mean": 0.9959862484063073,
+    "number_obs_mean": 72.05102335908573,
+    "Annual_npwei": 100,
+    "DJF_npwei": 100,
+    "JJA_npwei": 96
+  },
+  "Senegal": {
+    "DJF": 1375543196116622.2,
+    "JJA": 1296923873421011.0,
+    "Annual": 1274126780921034.8,
+    "urban_population_millions": 12.645873245040894,
+    "total_population_millions": 15.122212735719728,
+    "coverage_fraction_mean": 1.0,
+    "number_obs_mean": 86.03258611826239,
+    "Annual_npwei": 59,
+    "DJF_npwei": 48,
+    "JJA_npwei": 100
+  },
+  "Sierra Leone": {
+    "DJF": 1425939548546308.8,
+    "JJA": 690984899342391.5,
+    "Annual": 1060201560748687.5,
+    "urban_population_millions": 5.198317805706024,
+    "total_population_millions": 6.253406303648876,
+    "coverage_fraction_mean": 0.9955541197035696,
+    "number_obs_mean": 55.92410901950742,
+    "Annual_npwei": 33,
+    "DJF_npwei": 51,
+    "JJA_npwei": 13
+  },
+  "Togo": {
+    "DJF": 1833007246874912.0,
+    "JJA": 830093321857287.4,
+    "Annual": 1187031848145283.8,
+    "urban_population_millions": 8.378817144077301,
+    "total_population_millions": 8.730805606735274,
+    "coverage_fraction_mean": 0.9987203117901013,
+    "number_obs_mean": 64.45386277496321,
+    "Annual_npwei": 48,
+    "DJF_npwei": 80,
+    "JJA_npwei": 33
   }
 }

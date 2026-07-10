@@ -24,7 +24,7 @@ DATASET_FILES = {
 }
 
 WEB_DATA_SEASONS: tuple[WebDataSeason, ...] = ("Annual", "DJF", "JJA")
-YEARS = [2020, 2021, 2022, 2023, 2024]
+FALLBACK_YEARS = [2020, 2021, 2022, 2023, 2024]
 
 RISK_TIERS = [
     {"label": "Very High", "min": 80, "color": "#ef4444", "tone": "very-high"},
@@ -50,6 +50,7 @@ RISK_TONE_ALIASES = {
 COUNTRY_META = {
     "Benin": {"id": "ben", "iso3": "BEN", "region": "Gulf of Guinea", "centroid": (2.3, 9.33)},
     "Burkina Faso": {"id": "bfa", "iso3": "BFA", "region": "Sahel", "centroid": (-1.56, 12.24)},
+    "Cote d'Ivoire": {"id": "civ", "iso3": "CIV", "region": "Mano-Gulf", "centroid": (-5.55, 7.54)},
     "Côte d'Ivoire": {"id": "civ", "iso3": "CIV", "region": "Mano-Gulf", "centroid": (-5.55, 7.54)},
     "Gambia": {"id": "gmb", "iso3": "GMB", "region": "Sahel Atlantic", "centroid": (-15.31, 13.44)},
     "Ghana": {"id": "gha", "iso3": "GHA", "region": "Gulf of Guinea", "centroid": (-1.02, 7.95)},
@@ -136,6 +137,15 @@ def summary() -> dict[str, Any]:
 
 def seasonal_trend() -> dict[str, dict[WebDataSeason, float]]:
     return raw_dataset("seasonal-trend")
+
+
+def years() -> list[int]:
+    covered_years = summary().get("years_covered")
+    if isinstance(covered_years, list):
+        parsed_years = sorted({int(year) for year in covered_years if isinstance(year, int)})
+        if parsed_years:
+            return parsed_years
+    return FALLBACK_YEARS
 
 
 def countries() -> list[Country]:
@@ -390,13 +400,13 @@ def adapted_dataset() -> dict[str, Any]:
 
 
 def annual_metrics(country_id: str = "all", year: int | None = None) -> list[dict[str, Any]]:
-    years = [year] if year else YEARS
+    selected_years = [year] if year else years()
     selected = selected_country_names(country_id)
     rows = []
 
     for country in selected:
         values = country_pwe()[country]
-        for item_year in years:
+        for item_year in selected_years:
             year_multiplier = year_trend_multiplier(item_year)
             annual = float(values["Annual"]) * year_multiplier
             dry = float(values["DJF"]) * year_multiplier
@@ -486,7 +496,7 @@ def hotspot_threshold(rows: Iterable[dict[str, Any]]) -> float:
 
 def dashboard_summary(country_id: str = "all", year: int = 2024, month: int | None = None, season: ApiSeason = "all") -> dict[str, Any]:
     monthly = monthly_metrics(country_id, year, month, season)
-    previous = monthly_metrics(country_id, max(YEARS[0], year - 1), month, season)
+    previous = monthly_metrics(country_id, max(years()[0], year - 1), month, season)
     hotspot_rows = hotspots(country_id)
     threshold = hotspot_threshold(hotspot_rows)
     mean_no2 = round(mean(row["no2"] for row in monthly), 2) if monthly else 0
@@ -545,7 +555,7 @@ def year_trend_multiplier(year: int) -> float:
 
 def fire_count_proxy(npwei: float, year: int, season: WebDataSeason) -> int:
     season_multiplier = 1.25 if season == "DJF" else 0.85 if season == "JJA" else 1.0
-    year_multiplier = 1 + (year - YEARS[0]) * 0.035
+    year_multiplier = 1 + (year - years()[0]) * 0.035
     return round((180 + npwei * 9.5) * season_multiplier * year_multiplier)
 
 

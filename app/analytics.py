@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from .dataset import (
-    YEARS,
     cities,
     countries,
     country_ranking,
@@ -10,10 +9,12 @@ from .dataset import (
     monthly_metrics,
     annual_metrics,
     hotspot_threshold,
+    years,
 )
 
 COUNTRIES = countries()
 CITIES = cities()
+YEARS = years()
 
 
 def population_weighted_exposure(no2_ppb: float, population: int) -> float:

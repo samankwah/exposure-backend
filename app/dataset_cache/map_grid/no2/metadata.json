@@ -1,9 +1,11 @@
 {
   "availableYears": [
-    2024
+    2024,
+    2025
   ],
   "requestedYears": [
-    2024
+    2024,
+    2025
   ],
   "availableSeasons": [
     "Annual",
@@ -13,26 +15,26 @@
   "dataUrlTemplate": "/api/map/no2/grid/{season}/{year}.json",
   "bounds": [
     -17.599994659423828,
-    4.300004005432129,
-    14.600003242492676,
-    22.800003051757812
+    4.2000017166137695,
+    16.000004291534424,
+    27.300003051757812
   ],
   "layerName": "no2_population_grid",
   "valueField": "log10_pixel_exposure",
   "no2Column": {
-    "min": 167559391346688.0,
+    "min": 165294853062656.0,
     "max": 7862662411059200.0
   },
   "populationCount": {
-    "min": 5961.9834632873535,
+    "min": 0.03331312537193298,
     "max": 3298561.8579101562
   },
   "pixelExposure": {
-    "min": 1.5847054178751764e+18,
+    "min": 18525651112110.5,
     "max": 2.460341004393129e+22
   },
   "log10PixelExposure": {
-    "min": 18.199948542716832,
+    "min": 13.26777348085797,
     "max": 22.390995304689824
   },
   "rangesBySeasonYear": {
@@ -54,6 +56,24 @@
           "min": 18.52970775154546,
           "max": 22.203128100432387
         }
+      },
+      "2025": {
+        "no2Column": {
+          "min": 410443537448960.0,
+          "max": 4986564941709312.0
+        },
+        "populationCount": {
+          "min": 0.03331312537193298,
+          "max": 3298561.8579101562
+        },
+        "pixelExposure": {
+          "min": 18525651112110.5,
+          "max": 1.4804037755821128e+22
+        },
+        "log10PixelExposure": {
+          "min": 13.26777348085797,
+          "max": 22.170380184037494
+        }
       }
     },
     "DJF": {
@@ -73,6 +93,24 @@
         "log10PixelExposure": {
           "min": 18.41526672559937,
           "max": 22.390995304689824
+        }
+      },
+      "2025": {
+        "no2Column": {
+          "min": 370325490849109.3,
+          "max": 7273209646110037.0
+        },
+        "populationCount": {
+          "min": 0.03331312537193298,
+          "max": 3298561.8579101562
+        },
+        "pixelExposure": {
+          "min": 19139262339315.0,
+          "max": 2.3991131923242793e+22
+        },
+        "log10PixelExposure": {
+          "min": 13.281925195293564,
+          "max": 22.38005073885659
         }
       }
     },
@@ -94,8 +132,93 @@
           "min": 18.199948542716832,
           "max": 21.965439909001077
         }
+      },
+      "2025": {
+        "no2Column": {
+          "min": 165294853062656.0,
+          "max": 3302275441928874.5
+        },
+        "populationCount": {
+          "min": 0.03331312537193298,
+          "max": 3298561.8579101562
+        },
+        "pixelExposure": {
+          "min": 20692132733492.0,
+          "max": 9.427231344532568e+21
+        },
+        "log10PixelExposure": {
+          "min": 13.31580525560783,
+          "max": 21.974384164811465
+        }
       }
     }
+  },
+  "displayLog10PixelExposure": {
+    "min": 15.293621285721606,
+    "max": 20.027461737961353,
+    "p02": 15.293621285721606,
+    "p98": 20.027461737961353
+  },
+  "displayRangesBySeasonYear": {
+    "Annual": {
+      "2024": {
+        "log10PixelExposure": {
+          "min": 18.721996872339236,
+          "max": 20.245606359042903,
+          "p02": 18.721996872339236,
+          "p98": 20.245606359042903
+        }
+      },
+      "2025": {
+        "log10PixelExposure": {
+          "min": 15.239892806981926,
+          "max": 19.86314110624915,
+          "p02": 15.239892806981926,
+          "p98": 19.86314110624915
+        }
+      }
+    },
+    "DJF": {
+      "2024": {
+        "log10PixelExposure": {
+          "min": 18.649003398745606,
+          "max": 20.40640854252271,
+          "p02": 18.649003398745606,
+          "p98": 20.40640854252271
+        }
+      },
+      "2025": {
+        "log10PixelExposure": {
+          "min": 15.24781247657432,
+          "max": 19.992393176953318,
+          "p02": 15.24781247657432,
+          "p98": 19.992393176953318
+        }
+      }
+    },
+    "JJA": {
+      "2024": {
+        "log10PixelExposure": {
+          "min": 18.575286378719117,
+          "max": 20.118616586268626,
+          "p02": 18.575286378719117,
+          "p98": 20.118616586268626
+        }
+      },
+      "2025": {
+        "log10PixelExposure": {
+          "min": 15.303382124187745,
+          "max": 19.788938431189063,
+          "p02": 15.303382124187745,
+          "p98": 19.788938431189063
+        }
+      }
+    }
+  },
+  "displayQuantiles": {
+    "field": "log10_pixel_exposure",
+    "lower": 0.02,
+    "upper": 0.98
   },
   "units": {
     "no2Column": "molec cm-2",
@@ -104,15 +227,25 @@
     "log10PixelExposure": "log10(molec cm-2 people)",
     "npwei": "normalized 0-100 index"
   },
-  "generatedAt": "2026-07-03T04:13:30.850753+00:00",
+  "generatedAt": "2026-07-07T22:40:33.874486+00:00",
   "seasonYearDefinition": "Annual and JJA use calendar years; DJF is keyed to Jan/Feb year and includes Dec(previous year), Jan, and Feb.",
   "populationSource": "GPW v4 population count 2020",
   "populationRaster": "gpw-v4-population-count_2020.tif",
-  "urbanThresholdPeoplePerKm2": 50.0,
+  "minimumPopulationPerSourceCell": 0.0,
+  "visualDensityThresholdPeoplePerKm2": 0.0,
+  "visualPixelExposureMin": 0.0,
+  "visualPixelExposureThreshold": {
+    "field": "pixel_exposure",
+    "minExclusive": 0.0
+  },
   "featureCounts": {
     "Annual:2024": 15228,
+    "Annual:2025": 51438,
     "DJF:2024": 15228,
-    "JJA:2024": 15228
+    "DJF:2025": 51438,
+    "JJA:2024": 15228,
+    "JJA:2025": 51438
   },
-  "formula": "PWE = NO2 column x population count per NO2 grid cell"
+  "formula": "PWE = NO2 column x population count per NO2 grid cell",
+  "boundaryGeojson": "..\\exposure-frontend\\src\\data\\westAfricaBoundary.json"
 }

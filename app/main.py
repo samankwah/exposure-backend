@@ -3,8 +3,9 @@ from __future__ import annotations
 import os
 from base64 import b64decode
 
-from fastapi import FastAPI, Query, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from .analytics import (
     COUNTRIES,
@@ -39,6 +40,8 @@ from .schemas import (
 
 app = FastAPI(title="West Africa NO2 Exposure API", version="0.1.0")
 
+MAP_METADATA_CACHE_CONTROL = "public, max-age=3600"
+MAP_GRID_DATA_CACHE_CONTROL = "public, max-age=86400, immutable"
 PRODUCTION_FRONTEND_ORIGIN = "https://no2exposure.netlify.app"
 DEFAULT_FRONTEND_ALLOWED_ORIGINS = (
     PRODUCTION_FRONTEND_ORIGIN,
@@ -59,6 +62,8 @@ def parse_allowed_origins(value: str | None) -> list[str]:
 
 FRONTEND_ALLOWED_ORIGINS = parse_allowed_origins(os.getenv(FRONTEND_ALLOWED_ORIGINS_ENV))
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ALLOWED_ORIGINS,
@@ -67,6 +72,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_map_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path in {"/api/map/no2/metadata", "/api/map/no2/grid/metadata"}:
+        response.headers["Cache-Control"] = response.headers.get("Cache-Control", MAP_METADATA_CACHE_CONTROL)
+    elif path.startswith("/api/map/no2/grid/") and path.endswith(".json"):
+        response.headers["Cache-Control"] = response.headers.get("Cache-Control", MAP_GRID_DATA_CACHE_CONTROL)
+    return response
 
 PNG_1PX = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p94AAAAASUVORK5CYII=")
 

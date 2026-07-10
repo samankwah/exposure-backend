@@ -43,33 +43,41 @@ python scripts/refresh_dataset.py --source-base-url https://raw.githubuserconten
 Key endpoints include `/api/dataset/country-pwe`, `/api/dataset/cities-pwe`, `/api/dataset/health-impact`, `/api/dataset/summary`, and `/api/dataset/adapted`.
 The `/api/no2/*` endpoints return aggregate country/city summary values for charts and KPIs; gridded map pixels are served only through the map tile endpoints below.
 
-The authoritative rebuild path starts from raw HAQ TROPOMI monthly NetCDF4 files, the GPW 2020 population raster, city polygons, and country polygons:
+The authoritative rebuild path starts from raw HAQ TROPOMI monthly NetCDF4 files, the GPW 2020 population raster, city polygons, and country polygons. Country polygons come from `../exposure-frontend/src/data/westAfricaBoundary.json`. Prepare city polygons from Copernicus GHSL Urban Centres boundaries, Epoch 2020, shapefile format, before running the raw ingest:
 
 ```bash
+python scripts/prepare_city_polygons.py \
+  --urban-centres-shp /path/to/GHSL_urban_centres_2020.shp \
+  --urban-centres-attributes /path/to/GHS_UCDB_GLOBE_R2024A.gpkg \
+  --country-polygons ../exposure-frontend/src/data/westAfricaBoundary.json \
+  --out /tmp/west_africa_city_polygons.geojson
+
 python scripts/generate_dataset.py \
   --no2-dir /path/to/haq-monthly-nc4 \
   --population-tif /path/to/gpw-v4-population-count_2020.tif \
-  --city-polygons /path/to/city-polygons.geojson \
-  --country-polygons /path/to/country-polygons.geojson
+  --city-polygons /tmp/west_africa_city_polygons.geojson \
+  --country-polygons ../exposure-frontend/src/data/westAfricaBoundary.json \
+  --years 2020 2021 2022 2023 2024 2025
 ```
 
 The command generates `country_pwe.json`, `cities_pwe.json`, `health_impact.json`, `summary.json`, `seasonal_trend.json`, validates the schema, publishes backend cache files, syncs frontend fallback JSON, clears stale map caches, and writes vector tiles into `app/dataset_cache/map_tiles/no2` by default. Runtime API requests continue to read only those cached files.
+Map vector tiles are built from the full `app/dataset_cache/map_grid/no2` grid cache so the rendered MVT surface matches the GeoJSON grid fallback. Pass `--legacy-raw-map-tiles` only when you intentionally want the older city/country pixel accumulator tile path.
 
-Celery can run the same path through `exposure.refresh_exposure_dataset`. Configure `EXPOSURE_NO2_DIR`, `EXPOSURE_POPULATION_TIF`, `EXPOSURE_CITY_POLYGONS`, `EXPOSURE_COUNTRY_POLYGONS`, and optionally `EXPOSURE_DATASET_REFRESH_SCHEDULE_SECONDS`.
+Celery can run the same path through `exposure.refresh_exposure_dataset`. Configure `EXPOSURE_NO2_DIR`, `EXPOSURE_POPULATION_TIF`, `EXPOSURE_CITY_POLYGONS`, `EXPOSURE_COUNTRY_POLYGONS`, and optionally `EXPOSURE_YEARS` and `EXPOSURE_DATASET_REFRESH_SCHEDULE_SECONDS`.
 
 NO2 map tiles are exposed through:
 
 - `GET /api/map/no2/metadata`
 - `GET /api/map/no2/tiles/{season}/{year}/{z}/{x}/{y}.mvt`
 
-Tiles contain population-screened pixels with `no2_column_molec_cm2`, `population_count`, `pixel_exposure`, `log10_pixel_exposure`, and optional `npwei` comparison values. The frontend map colors the primary NO2 layer by `log10_pixel_exposure`.
+Tiles contain valid positive PWE pixels inside the West Africa country boundary with `no2_column_molec_cm2`, `population_count`, `pixel_exposure`, `log10_pixel_exposure`, and optional `npwei` comparison values. City and country analytics still use the documented `50 ppl/km²` urban threshold; the map tile surface uses a separate visualization threshold and display quantile metadata so low-density positive exposure cells remain visible.
 
 The frontend falls back to GeoJSON grid cache files when MVT tiles are unavailable:
 
 - `GET /api/map/no2/grid/metadata`
 - `GET /api/map/no2/grid/{season}/{year}.json`
 
-Generate the grid cache from raw NO2 and population inputs before deployment:
+Generate the grid fallback cache from raw NO2 and population inputs when you need to inspect or rebuild the canonical grid independently:
 
 ```bash
 python scripts/build_grid_map_cache.py \
@@ -78,7 +86,7 @@ python scripts/build_grid_map_cache.py \
   --years 2024
 ```
 
-Production deployments must include `app/dataset_cache/map_grid/no2/metadata.json` and the matching `Annual/2024.json`, `DJF/2024.json`, and `JJA/2024.json` files at minimum. Include every year exposed by the frontend when storage limits allow.
+Production deployments should include `app/dataset_cache/map_tiles/no2/metadata.json`, matching MVT files for every exposed season/year, and the canonical `app/dataset_cache/map_grid/no2` files used to derive them.
 
 ## Verification
 

@@ -31,6 +31,7 @@ GRID_LAYER_NAME = "no2_population_grid"
 GRID_VALUE_FIELD = "log10_pixel_exposure"
 GRID_DATA_URL_TEMPLATE = "/api/map/no2/grid/{season}/{year}.json"
 POPULATION_SOURCE = "GPW v4 population count 2020"
+DISPLAY_QUANTILES = (0.02, 0.98)
 
 
 def build_grid_map_cache(
@@ -317,6 +318,13 @@ def build_metadata(
         "pixelExposure": numeric_range(rows, "pixel_exposure"),
         "log10PixelExposure": numeric_range(rows, "log10_pixel_exposure"),
         "rangesBySeasonYear": numeric_ranges_by_season_year(rows),
+        "displayLog10PixelExposure": quantile_range(rows, "log10_pixel_exposure", *DISPLAY_QUANTILES),
+        "displayRangesBySeasonYear": display_ranges_by_season_year(rows),
+        "displayQuantiles": {
+            "field": "log10_pixel_exposure",
+            "lower": DISPLAY_QUANTILES[0],
+            "upper": DISPLAY_QUANTILES[1],
+        },
         "units": {
             "no2Column": NO2_UNITS,
             "populationCount": "people",
@@ -330,6 +338,11 @@ def build_metadata(
         "populationRaster": population_tif.name,
         "boundaryGeojson": str(boundary_geojson),
         "minimumPopulationPerSourceCell": min_population,
+        "visualPixelExposureMin": 0.0,
+        "visualPixelExposureThreshold": {
+            "field": "pixel_exposure",
+            "minExclusive": 0.0,
+        },
         "featureCounts": dict(sorted(feature_counts.items())),
         "formula": "PWE = NO2 column x population count per NO2 grid cell",
     }
@@ -433,6 +446,46 @@ def numeric_ranges_by_season_year(rows: Iterable[Mapping[str, Any]]) -> dict[str
                 "log10PixelExposure": numeric_range(group_rows, "log10_pixel_exposure"),
             }
     return output
+
+
+def display_ranges_by_season_year(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+    output: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    rows_by_group: dict[tuple[str, int], list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        season = row.get("season")
+        year = row.get("year")
+        if not isinstance(season, str) or not isinstance(year, int):
+            continue
+        rows_by_group[(season, year)].append(row)
+
+    for season in SEASONS:
+        for (group_season, year), group_rows in sorted(rows_by_group.items()):
+            if group_season != season:
+                continue
+            output.setdefault(season, {})[str(year)] = {
+                "log10PixelExposure": quantile_range(group_rows, "log10_pixel_exposure", *DISPLAY_QUANTILES)
+            }
+    return output
+
+
+def quantile_range(rows: Iterable[Mapping[str, Any]], field: str, lower_quantile: float, upper_quantile: float) -> dict[str, float]:
+    values = sorted(float(row[field]) for row in rows if is_finite_number(row.get(field)))
+    if not values:
+        raise ValueError(f"No finite values are available for {field}")
+    lower = quantile(values, lower_quantile)
+    upper = quantile(values, upper_quantile)
+    return {"min": lower, "max": upper, "p02": lower, "p98": upper}
+
+
+def quantile(sorted_values: list[float], percentile: float) -> float:
+    clamped = min(1.0, max(0.0, percentile))
+    position = (len(sorted_values) - 1) * clamped
+    lower_index = math.floor(position)
+    upper_index = math.ceil(position)
+    lower_value = sorted_values[lower_index]
+    upper_value = sorted_values[upper_index]
+    ratio = position - lower_index
+    return float(lower_value + (upper_value - lower_value) * ratio)
 
 
 def is_finite_number(value: Any) -> bool:

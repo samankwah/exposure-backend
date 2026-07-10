@@ -1,132 +1,199 @@
 {
-  "DJF": {
-    "wa_npwei": 49,
+  "Annual": {
+    "wa_npwei": 46,
     "wa_risk_tier": "Moderate",
     "tier_populations_millions": {
-      "Minimal": 20.2,
-      "Low": 22.12,
-      "Moderate": 56.99,
-      "High": 18.79,
-      "Very High": 249.57
+      "Very High": 12.604719087602378,
+      "High": 0.1519309923248291,
+      "Moderate": 22.630591612717755,
+      "Low": 32.474009859068424,
+      "Minimal": 7.071783437497137
     },
-    "high_risk_population_millions": 268.36,
-    "high_risk_pct_urban": 73.4,
+    "high_risk_population_millions": 12.756650079927207,
+    "high_risk_pct_urban": 17.024066997638673,
     "high_risk_countries": [
       {
         "country": "Nigeria",
-        "npwei": 100
-      },
-      {
-        "country": "Togo",
-        "npwei": 82
-      },
-      {
-        "country": "Ghana",
-        "npwei": 80
-      },
-      {
-        "country": "Benin",
-        "npwei": 73
-      },
-      {
-        "country": "Guinea",
-        "npwei": 70
+        "npwei": 60
       }
     ],
-    "n_high_risk_countries": 5,
+    "n_high_risk_countries": 1,
     "high_risk_cities": [
       {
         "city": "Lagos",
         "npwei": 100,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Abuja",
+        "npwei": 92,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Ikorodu",
+        "npwei": 81,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Magboro",
+        "npwei": 79,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Agbaku",
+        "npwei": 70,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Rubuchi",
+        "npwei": 70,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Sagamu",
+        "npwei": 64,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Iperu",
+        "npwei": 62,
+        "country": "Nigeria"
+      }
+    ]
+  },
+  "DJF": {
+    "wa_npwei": 43,
+    "wa_risk_tier": "Moderate",
+    "tier_populations_millions": {
+      "Very High": 11.969646421287537,
+      "High": 0.7100932830293178,
+      "Moderate": 11.71011379199231,
+      "Low": 41.614649534967015,
+      "Minimal": 8.928531957934371
+    },
+    "high_risk_population_millions": 12.679739704316855,
+    "high_risk_pct_urban": 16.921428187371042,
+    "high_risk_countries": [],
+    "n_high_risk_countries": 0,
+    "high_risk_cities": [
+      {
+        "city": "Lagos",
+        "npwei": 100,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Abuja",
+        "npwei": 90,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Rubuchi",
+        "npwei": 71,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Ikorodu",
+        "npwei": 67,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Magboro",
+        "npwei": 64,
         "country": "Nigeria"
       }
     ]
   },
   "JJA": {
-    "wa_npwei": 46,
+    "wa_npwei": 49,
     "wa_risk_tier": "Moderate",
     "tier_populations_millions": {
-      "Minimal": 8.88,
-      "Low": 79.98,
-      "Moderate": 4.6,
-      "High": 19.29,
-      "Very High": 254.92
+      "Very High": 12.21060225729537,
+      "High": 11.634811165209411,
+      "Moderate": 15.7626053335905,
+      "Low": 28.255179642611367,
+      "Minimal": 7.069836590503873
     },
-    "high_risk_population_millions": 274.21,
-    "high_risk_pct_urban": 75.0,
+    "high_risk_population_millions": 23.845413422504784,
+    "high_risk_pct_urban": 31.822297636734298,
     "high_risk_countries": [
       {
-        "country": "Niger",
-        "npwei": 100
+        "country": "Senegal",
+        "npwei": 66
       },
       {
-        "country": "Senegal",
-        "npwei": 97
+        "country": "Cote d'Ivoire",
+        "npwei": 64
       },
       {
         "country": "Nigeria",
-        "npwei": 94
-      },
-      {
-        "country": "Mali",
-        "npwei": 83
-      },
-      {
-        "country": "Burkina Faso",
         "npwei": 60
       }
     ],
-    "n_high_risk_countries": 5,
+    "n_high_risk_countries": 3,
     "high_risk_cities": [
       {
-        "city": "Lagos",
+        "city": "Ikorodu",
         "npwei": 100,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Lagos",
+        "npwei": 92,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Magboro",
+        "npwei": 85,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Agbaku",
+        "npwei": 83,
         "country": "Nigeria"
       },
       {
         "city": "Kano",
-        "npwei": 68,
+        "npwei": 79,
         "country": "Nigeria"
       },
       {
-        "city": "Maiduguri",
-        "npwei": 60,
+        "city": "Abuja",
+        "npwei": 78,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Iperu",
+        "npwei": 69,
         "country": "Nigeria"
       },
       {
         "city": "Dakar",
-        "npwei": 66,
+        "npwei": 67,
         "country": "Senegal"
-      }
-    ]
-  },
-  "Annual": {
-    "wa_npwei": 40,
-    "wa_risk_tier": "Moderate",
-    "tier_populations_millions": {
-      "Minimal": 5.03,
-      "Low": 65.57,
-      "Moderate": 72.36,
-      "High": 14.1,
-      "Very High": 210.61
-    },
-    "high_risk_population_millions": 224.71,
-    "high_risk_pct_urban": 61.5,
-    "high_risk_countries": [
-      {
-        "country": "Nigeria",
-        "npwei": 100
       },
       {
-        "country": "Mali",
-        "npwei": 61
-      }
-    ],
-    "n_high_risk_countries": 2,
-    "high_risk_cities": [
+        "city": "Abidjan",
+        "npwei": 66,
+        "country": "Cote d'Ivoire"
+      },
       {
-        "city": "Lagos",
-        "npwei": 100,
+        "city": "Ado",
+        "npwei": 66,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Sagamu",
+        "npwei": 65,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Oyigbo",
+        "npwei": 64,
+        "country": "Nigeria"
+      },
+      {
+        "city": "Ishara",
+        "npwei": 63,
         "country": "Nigeria"
       }
     ]

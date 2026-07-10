@@ -144,6 +144,11 @@ class NumericRange(BaseModel):
     max: float
 
 
+class DisplayNumericRange(NumericRange):
+    p02: float | None = None
+    p98: float | None = None
+
+
 class MapTileUnits(BaseModel):
     no2Column: str
     populationCount: str
@@ -157,6 +162,21 @@ class MapValueRanges(BaseModel):
     populationCount: NumericRange
     pixelExposure: NumericRange
     log10PixelExposure: NumericRange
+
+
+class MapDisplayValueRanges(BaseModel):
+    log10PixelExposure: DisplayNumericRange
+
+
+class MapDisplayQuantiles(BaseModel):
+    field: str | None = None
+    lower: float
+    upper: float
+
+
+class VisualPixelExposureThreshold(BaseModel):
+    field: str
+    minExclusive: float
 
 
 class MapTileMetadataResponse(FlexibleModel):
@@ -173,6 +193,13 @@ class MapTileMetadataResponse(FlexibleModel):
     pixelExposure: NumericRange
     log10PixelExposure: NumericRange
     rangesBySeasonYear: dict[str, dict[str, MapValueRanges]] | None = None
+    displayLog10PixelExposure: DisplayNumericRange | None = None
+    displayRangesBySeasonYear: dict[str, dict[str, MapDisplayValueRanges]] | None = None
+    displayQuantiles: MapDisplayQuantiles | None = None
+    visualDensityThresholdPeoplePerKm2: float | None = None
+    visualPixelExposureMin: float | None = None
+    visualPixelExposureThreshold: VisualPixelExposureThreshold | None = None
+    featureCounts: dict[str, int] | None = None
     units: MapTileUnits
     generatedAt: str
     seasonYearDefinition: str | None = None
@@ -190,6 +217,13 @@ class MapGridMetadataResponse(FlexibleModel):
     pixelExposure: NumericRange
     log10PixelExposure: NumericRange
     rangesBySeasonYear: dict[str, dict[str, MapValueRanges]] | None = None
+    displayLog10PixelExposure: DisplayNumericRange | None = None
+    displayRangesBySeasonYear: dict[str, dict[str, MapDisplayValueRanges]] | None = None
+    displayQuantiles: MapDisplayQuantiles | None = None
+    visualDensityThresholdPeoplePerKm2: float | None = None
+    visualPixelExposureMin: float | None = None
+    visualPixelExposureThreshold: VisualPixelExposureThreshold | None = None
+    featureCounts: dict[str, int] | None = None
     units: MapTileUnits
     generatedAt: str
     seasonYearDefinition: str | None = None
